@@ -1,0 +1,114 @@
+Magic 271485
+Revision Verdi_O-2018.09-SP2
+
+; Window Layout <x> <y> <width> <height> <signalwidth> <valuewidth>
+viewPort 0 33 3198 612 418 176
+
+; File list:
+; openDirFile [-d delimiter] [-s time_offset] [-rf auto_bus_rule_file] path_name file_name
+openDirFile -d / "" "/home/ICer/ic_prjs/my_e203/vsim/run/e203_plic_uart_asm/tb_top.fsdb"
+
+; file time scale:
+; fileTimeScale ### s|ms|us|ns|ps
+
+; signal spacing:
+signalSpacing 5
+
+; windowTimeUnit is used for zoom, cursor & marker
+; waveform viewport range
+zoom 8109400.000000 8143200.000000
+cursor 8117400.000000
+marker 8139000.000000
+
+; user define markers
+; userMarker time_pos marker_name color linestyle
+; visible top row signal index
+top 0
+; marker line index
+markerPos 16
+
+; event list
+; addEvent event_name event_expression
+; curEvent event_name
+
+
+
+COMPLEX_EVENT_BEGIN
+
+
+COMPLEX_EVENT_END
+
+
+
+; toolbar current search type
+; curSTATUS search_type
+curSTATUS ByChange
+
+
+addGroup "PC"
+activeDirFile "" "/home/ICer/ic_prjs/my_e203/vsim/run/e203_plic_uart_asm/tb_top.fsdb"
+addSignal -h 24 /tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_cpu_top/u_e203_cpu/u_e203_core/u_e203_exu/u_e203_exu_commit/clk
+addSignal -h 24 /tb_top/pc[31:0]
+addSignal -h 24 -holdScope pc_vld[31:0]
+addSignal -h 24 /tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_cpu_top/u_e203_cpu/u_e203_core/u_e203_exu/u_e203_exu_commit/alu_cmt_i_ready
+addGroup "UART1"
+addSignal -h 24 /tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_subsys_perips/u_perips_apb_uart1/uart_interrupt_i/IER_i[2:0]
+addSignal -h 24 -holdScope tx_elements_i[4:0]
+addSignal -h 24 -holdScope iir_q[3:0]
+addSignal -h 24 /tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/uart1_irq
+addGroup "PLIC"
+addSignal -h 24 /tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_subsys_plic/u_sirv_plic_top/u_sirv_plic_man/irq_pend_r[31:0]
+addSignal -h 24 /tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/plic_ext_irq
+addSignal -h 24 /tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_subsys_plic/u_sirv_plic_top/u_sirv_plic_man/icb_claim_irq[16:0]
+addSignal -h 24 -holdScope icb_complete_irq[16:0]
+addGroup "CPU"
+addSignal -h 24 /tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_cpu_top/u_e203_cpu/u_e203_core/u_e203_exu/u_e203_exu_commit/u_e203_exu_excp/ext_irq_r
+addSignal -h 24 -holdScope meie_r
+addSignal -h 24 -holdScope irq_req
+addSignal -h 24 -holdScope oitf_empty
+addSignal -h 24 -holdScope irq_flush_req
+addSignal -h 24 -holdScope excpirq_flush_ack
+addSignal -h 24 -holdScope irq_taken_ena
+addGroup "CSR_and_return"
+addSignal -h 24 /tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_cpu_top/u_e203_cpu/u_e203_core/u_e203_exu/u_e203_exu_csr/status_mie_r
+addSignal -h 24 -holdScope status_mpie_r
+addSignal -h 24 -holdScope csr_mtvec_r[31:0]
+addSignal -h 24 -holdScope csr_mcause[31:0]
+addSignal -h 24 -holdScope csr_mepc[31:0]
+addSignal -h 24 /tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_cpu_top/u_e203_cpu/u_e203_core/u_e203_exu/u_e203_exu_commit/cmt_mret_ena
+addSignal -h 24 /tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_cpu_top/u_e203_cpu/u_e203_core/u_e203_exu/u_e203_exu_regfile/rf_r[6][31:0]
+addGroup "G2"
+
+; getSignalForm Scope Hierarchy Status
+; active file of getSignalForm
+activeDirFile "" "/home/ICer/ic_prjs/my_e203/vsim/run/e203_plic_uart_asm/tb_top.fsdb"
+
+GETSIGNALFORM_SCOPE_HIERARCHY_BEGIN
+getSignalForm close
+
+"/tb_top"
+"/tb_top/u_e203_soc_top"
+"/tb_top/u_e203_soc_top/u_e203_subsys_top"
+"/tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main"
+"/tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_subsys_plic"
+"/tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_subsys_plic/u_sirv_plic_top"
+
+SCOPE_LIST_BEGIN
+"/tb_top"
+"/tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main"
+"/tb_top/u_e203_soc_top"
+"/tb_top/u_e203_soc_top/u_e203_subsys_top"
+"/tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_cpu_top"
+"/tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_cpu_top/u_e203_cpu"
+"/tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_cpu_top/u_e203_cpu/u_e203_core/u_e203_exu/u_e203_exu_commit"
+"/tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_cpu_top/u_e203_cpu/u_e203_core/u_e203_exu/u_e203_exu_commit/u_e203_exu_excp"
+"/tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_cpu_top/u_e203_cpu/u_e203_core/u_e203_exu"
+"/tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_cpu_top/u_e203_cpu/u_e203_core/u_e203_exu/u_e203_exu_csr"
+"/tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_subsys_plic"
+"/tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_subsys_plic/u_sirv_plic_top"
+"/tb_top/u_e203_soc_top/u_e203_subsys_top/u_e203_subsys_main/u_e203_subsys_plic/u_sirv_plic_top/u_sirv_plic_man"
+SCOPE_LIST_END
+
+GETSIGNALFORM_SCOPE_HIERARCHY_END
+
+
