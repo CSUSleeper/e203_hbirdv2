@@ -27,7 +27,23 @@
 `include "e203_defines.v"
 
 module e203_exu(
+  // HS MODIFICATION BEGIN
+  // HS_CTRL 的独立 DTCM 主口。完整地址在控制器校验后才转为 DTCM 内字节偏移。
+  output        hs2dtcm_icb_cmd_valid, // 字访问命令有效
+  input         hs2dtcm_icb_cmd_ready, // DTCM 仲裁器已接收命令
+  output [`E203_DTCM_ADDR_WIDTH-1:0] hs2dtcm_icb_cmd_addr, // DTCM 局部地址
+  output        hs2dtcm_icb_cmd_read,  // 1 为出栈读，0 为压栈写
+  output [31:0] hs2dtcm_icb_cmd_wdata, // 来自 RegFile 第二读口
+  output [3:0]  hs2dtcm_icb_cmd_wmask, // 4 个字节的写使能
+  input         hs2dtcm_icb_rsp_valid, // 本主口的响应有效
+  output        hs2dtcm_icb_rsp_ready, // HS_CTRL 可接收响应
+  input         hs2dtcm_icb_rsp_err,   // 本次访问出错
+  input  [31:0] hs2dtcm_icb_rsp_rdata, // 出栈返回的数据
+  output hs_rf_unavailable, // 恢复期间禁止 IFU 使用部分更新的寄存器值
+  // HS MODIFICATION END
   // FIQ MODIFICATION BEGIN
+  input  [15:0] periph_irq, // 已同步的 SoC 外设请求，位 i 对应 PLIC ID i+1
+  output [15:0] fiq_sel,    // 逐源路由位，1 送 FIC，0 保留 PLIC
   input  [15:0] fic_irq_r,       // 已在 CPU 内独立同步的快速中断源
   output        fiq,             // FIC 发往 IVT_CTRL 的查表请求
   output [3:0]  fiq_id,          // 与查表请求一起锁存的编号
@@ -216,19 +232,44 @@ module e203_exu(
   wire rf_wbck_ena;
   wire [`E203_XLEN-1:0] rf_wbck_wdat;
   wire [`E203_RFIDX_WIDTH-1:0] rf_wbck_rdidx;
+  // HS MODIFICATION BEGIN
+  wire fiq_has_parent; // 已接纳层有父级，HS 按带 CSR 的帧长进行操作
+  wire hs_csr_save, hs_csr_restore, hs_csr_we;
+  wire [1:0] hs_csr_idx;
+  wire [31:0] hs_csr_rdata;
+  wire hs_can_push, hs_busy, hs_push_busy, hs_pop_busy;
+  wire hs_push_done, hs_pop_done, hs_fault;
+  wire [31:0] csr_insp, hs_insp_wdata;
+  wire hs_insp_we;
+  wire [4:0] hs_rf_idx;
+  wire hs_rf_we;
+  wire [31:0] hs_rf_wdata;
+  assign hs_rf_unavailable = hs_pop_busy | hs_fault;
+
+  // 第二读口只在压栈时借给 HS_CTRL，IFU 的 x1 直连和第一读口保持原样。
+  wire [4:0] rf_src2_idx = hs_push_busy ? hs_rf_idx : i_rs2idx;
+  // 原写回仲裁器在 hs_busy 时反压普通指令和长指令，出栈只在成功响应时写。
+  wire rf_dest_wen = hs_rf_we | rf_wbck_ena;
+  wire [4:0] rf_dest_idx = hs_rf_we ? hs_rf_idx : rf_wbck_rdidx;
+  wire [31:0] rf_dest_dat = hs_rf_we ? hs_rf_wdata : rf_wbck_wdat;
+  // HS MODIFICATION END
 
 
   e203_exu_regfile u_e203_exu_regfile(
     .read_src1_idx (i_rs1idx ),
-    .read_src2_idx (i_rs2idx ),
+  // HS MODIFICATION BEGIN
+    .read_src2_idx (rf_src2_idx),
+  // HS MODIFICATION END
     .read_src1_dat (rf_rs1),
     .read_src2_dat (rf_rs2),
     
     .x1_r          (rf2ifu_x1),
                     
-    .wbck_dest_wen (rf_wbck_ena),
-    .wbck_dest_idx (rf_wbck_rdidx),
-    .wbck_dest_dat (rf_wbck_wdat),
+  // HS MODIFICATION BEGIN
+    .wbck_dest_wen (rf_dest_wen),
+    .wbck_dest_idx (rf_dest_idx),
+    .wbck_dest_dat (rf_dest_dat),
+  // HS MODIFICATION END
                                  
     .test_mode     (test_mode),
     .clk           (clk          ),
@@ -359,6 +400,10 @@ module e203_exu(
   // FIQ MODIFICATION END
 
   e203_exu_disp u_e203_exu_disp(
+  // HS MODIFICATION BEGIN
+    .hs_busy                 (hs_busy),
+    .hs_pop_busy             (hs_pop_busy),
+  // HS MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fiq_active            (fiq_active),
   // FIQ MODIFICATION END
@@ -732,6 +777,9 @@ module e203_exu(
   //////////////////////////////////////////////////////////////
   // Instantiate the Final Write-Back
   e203_exu_wbck u_e203_exu_wbck(
+  // HS MODIFICATION BEGIN
+    .hs_busy                 (hs_busy),
+  // HS MODIFICATION END
 
     .alu_wbck_i_valid   (alu_wbck_o_valid ), 
     .alu_wbck_i_ready   (alu_wbck_o_ready ),
@@ -787,10 +835,28 @@ module e203_exu(
   wire fiq_pending, fiq_wakeup, fiq_entry_valid, fic_busy;
   // 预留给后续现场切换控制。请求与实际返回分开，普通重定向不产生这些事件。
   wire fiq_enter, fiq_return_req, fiq_return;
+  // FIQ_SEL=0 保留原外部引脚，同时相应外设进入 PLIC。置 1 后该外设
+  // 独占此 FIC 通道，外部引脚被隔离。输入选择在各自的同步器之后进行。
+  wire [15:0] fic_source = (fic_irq_r & ~fiq_sel) | (periph_irq & fiq_sel);
+
+  // QSPI1/2 和 PWM0..3（位 6..11）输出事件脉冲，可能比向量查询更短。
+  // 仅在选择这些片内源时保持请求，原外部输入及其余外设仍为电平语义。
+  // 以正式接纳为消费点，同拍新事件优先保留。每路至多暂存一笔，清 IER
+  // 位可丢弃未处理的脉冲。使用常开时钟，WFI 期间也能捕获。
+  wire [5:0] pulse_pending_r;
+  wire [15:0] pulse_hold = {4'b0, pulse_pending_r, 6'b0};
+  wire [15:0] fiq_take_mask = fiq_enter ? (16'b1 << fiq_id) : 16'b0;
+  wire [5:0] pulse_en = fiq_sel[11:6] & fic_ier[11:6];
+  wire [5:0] pulse_keep = pulse_en & (csr_ier_we ? csr_ier_wdata[11:6] : 6'h3f);
+  wire [5:0] pulse_pending_nxt = pulse_keep & (periph_irq[11:6] |
+                                 (pulse_pending_r & ~fiq_take_mask[11:6]));
+  sirv_gnrl_dffr #(6) pulse_pending_dffr (pulse_pending_nxt, pulse_pending_r, clk_aon, rst_n);
+  wire [15:0] fic_input = fic_source | (pulse_hold & fiq_sel);
+  wire csr_fiq_sel_we;
   e203_fic u_e203_fic (
     .clk                   (clk_aon),
     .rst_n                 (rst_n),
-    .fic_irq_r             (fic_irq_r),
+    .fic_irq_r             (fic_input),
     .csr_ier_we            (csr_ier_we),
     .csr_ier_wdata         (csr_ier_wdata),
     .fic_ier               (fic_ier),
@@ -801,7 +867,8 @@ module e203_exu(
     .core_fiq_allow        (core_fiq_allow),
     .core_fiq_nest_en      (core_fiq_nest_en),
     .core_fiq_block        (core_fiq_block),
-    .core_fiq_kill         (core_fiq_kill),
+    // 改路由时取消旧查表，避免原引脚的编号或结果被新来源误用。
+    .core_fiq_kill         (core_fiq_kill | csr_fiq_sel_we),
     .core_fiq_take         (fiq_enter),
     .core_fiq_done         (fiq_return),
     .fiq_wakeup            (fiq_wakeup),
@@ -816,10 +883,56 @@ module e203_exu(
     .ivt_rsp_ready         (ivt_rsp_ready)
   );
   // FIQ MODIFICATION END
+  // HS MODIFICATION BEGIN
+  // 和寄存器堆、CSR 同一个 EXU 时钟域。fiq_enter 仅在重定向生效时出现。
+  e203_hs_ctrl u_e203_hs_ctrl (
+    .fiq_has_parent          (fiq_has_parent),
+    .hs_csr_idx              (hs_csr_idx),
+    .hs_csr_rdata            (hs_csr_rdata),
+    .hs_csr_we               (hs_csr_we),
+    .fiq_enter               (fiq_enter),
+    .fiq_return_req          (fiq_return_req),
+    .fiq_return              (fiq_return),
+    .csr_insp                (csr_insp),
+    .hs_insp_we              (hs_insp_we),
+    .hs_insp_wdata           (hs_insp_wdata),
+    .hs_can_push             (hs_can_push),
+    .hs_busy                 (hs_busy),
+    .hs_push_busy            (hs_push_busy),
+    .hs_pop_busy             (hs_pop_busy),
+    .hs_push_done            (hs_push_done),
+    .hs_pop_done             (hs_pop_done),
+    .hs_fault                (hs_fault),
+    .hs_rf_idx               (hs_rf_idx),
+    .hs_rf_rdata             (rf_rs2),
+    .hs_rf_we                (hs_rf_we),
+    .hs_rf_wdata             (hs_rf_wdata),
+    .hs2dtcm_icb_cmd_valid   (hs2dtcm_icb_cmd_valid),
+    .hs2dtcm_icb_cmd_ready   (hs2dtcm_icb_cmd_ready),
+    .hs2dtcm_icb_cmd_addr    (hs2dtcm_icb_cmd_addr),
+    .hs2dtcm_icb_cmd_read    (hs2dtcm_icb_cmd_read),
+    .hs2dtcm_icb_cmd_wdata   (hs2dtcm_icb_cmd_wdata),
+    .hs2dtcm_icb_cmd_wmask   (hs2dtcm_icb_cmd_wmask),
+    .hs2dtcm_icb_rsp_valid   (hs2dtcm_icb_rsp_valid),
+    .hs2dtcm_icb_rsp_ready   (hs2dtcm_icb_rsp_ready),
+    .hs2dtcm_icb_rsp_err     (hs2dtcm_icb_rsp_err),
+    .hs2dtcm_icb_rsp_rdata   (hs2dtcm_icb_rsp_rdata),
+    .clk                     (clk),
+    .rst_n                   (rst_n)
+  );
+  // HS MODIFICATION END
 
 
 
   e203_exu_commit u_e203_exu_commit(
+  // HS MODIFICATION BEGIN
+    .fiq_has_parent          (fiq_has_parent),
+    .hs_csr_save             (hs_csr_save),
+    .hs_csr_restore          (hs_csr_restore),
+    .hs_can_push             (hs_can_push),
+    .hs_busy                 (hs_busy),
+    .hs_pop_done             (hs_pop_done),
+  // HS MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fiq_entry_valid       (fiq_entry_valid),
     .fiq_wakeup            (fiq_wakeup),
@@ -955,6 +1068,17 @@ module e203_exu(
 
 
   e203_exu_csr u_e203_exu_csr(
+  // HS MODIFICATION BEGIN
+    .hs_csr_save             (hs_csr_save),
+    .hs_csr_restore          (hs_csr_restore),
+    .hs_csr_idx              (hs_csr_idx),
+    .hs_csr_rdata            (hs_csr_rdata),
+    .hs_csr_we               (hs_csr_we),
+    .hs_csr_wdata            (hs2dtcm_icb_rsp_rdata), // 和 RF 共用读数据，写使能互斥
+    .csr_insp                (csr_insp),
+    .hs_insp_we              (hs_insp_we),
+    .hs_insp_wdata           (hs_insp_wdata),
+  // HS MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .csr_ier_we            (csr_ier_we),
     .csr_ier_wdata         (csr_ier_wdata),
@@ -963,6 +1087,9 @@ module e203_exu(
     .fic_vec_fault         (fic_vec_fault),
     .fiq_active            (fiq_active),
     .fiq_current_id        (fiq_current_id),
+    .fiq_sel               (fiq_sel),
+    .fiq_sel_lock          (periph_irq | pulse_hold),
+    .csr_fiq_sel_we        (csr_fiq_sel_we),
   // FIQ MODIFICATION END
     .csr_access_ilgl     (csr_access_ilgl),
   `ifdef E203_HAS_NICE//{
@@ -1032,7 +1159,10 @@ module e203_exu(
 
   // FIQ MODIFICATION BEGIN
   // 查表期间保持提交时钟。WFI 首次唤醒仍由 excp_active 负责。
-  assign exu_active = (~oitf_empty) | i_valid | excp_active | fic_busy;
+  // HS MODIFICATION BEGIN
+  // 首次接纳由 excp_active/fic_busy 唤醒，此后保持到最后一笔响应及返回。
+  assign exu_active = (~oitf_empty) | i_valid | excp_active | fic_busy | hs_busy;
+  // HS MODIFICATION END
   // FIQ MODIFICATION END
 
 

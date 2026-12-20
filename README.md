@@ -3,6 +3,24 @@ Hummingbirdv2 E203 Core and SoC
 
 [![Deploy Documentation](https://github.com/riscv-mcu/e203_hbirdv2/workflows/Deploy%20Documentation/badge.svg)](https://doc.nucleisys.com/hbirdv2)
 
+## E203 快速中断方案一 · 硬件压栈与出栈
+
+本工程在蜂鸟 E203 上增加了独立的向量快速中断（FIQ）通路，保留原有 PLIC 和 CLINT。Core 接纳快速中断后，硬件自动把 `x1～x31` 保存到 DTCM。中断服务程序（ISR）清除中断源并执行 `mret` 时，硬件先恢复现场，再返回被打断的程序。ISR 无需手动保存和恢复通用寄存器。
+
+### 主要改动
+
+- **中断仲裁与向量查询**　新增 FIC、IVT_CTRL 和 IVT_SRAM，支持 16 路固定优先级中断，INT0 最高。软件可通过 `FIQ_SEL` 为每个外设选择 PLIC 或 FIC 通路。
+- **现场保存与恢复**　新增 [HS_CTRL](rtl/e203/core/e203_hs_ctrl.v) 和独立栈指针 `INSP`，复用原寄存器堆读写端口，扩展 DTCM 仲裁器。压栈期间 IFU 可并行取指，压栈完成后才允许发射 ISR 指令。
+- **四层嵌套**　ISR 重新置位 `mstatus.MIE` 后，更高优先级的快速中断可以抢占。最多同时 4 层，含最外层。每次抢占额外保存父级的 `mepc`、`mstatus`、`mcause` 和 `mtval`，返回时逐层恢复。
+
+**运行前请为硬件中断栈预留 DTCM 的 `0x9000EC00–0x9000EFFF`**，避免与软件栈、堆和数据段重叠。
+
+### 仿真与文档
+
+从 [UART1 纯汇编用例](vsim/uart1_fiq.S) 开始，按 [VCS 与 Verdi 仿真步骤](doc/E203_UART1_FIQ.md) 触发 INT3，观察 `s1` 在 ISR 中被改写、出栈后恢复的过程。更多细节见[快速中断与外设路由](doc/E203_FIQ.md)和[硬件压栈设计与验证记录](doc/E203_HS.md)。
+
+---
+
 > [!NOTE]
 > **Hummingbird E603** is now available —— a 64-bit RISC-V core you can
 freely use for academic and non-commercial projects.  

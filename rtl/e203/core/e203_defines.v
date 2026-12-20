@@ -281,7 +281,23 @@
 `define E203_FIQ_CSR_REQ    12'h7C1
 `define E203_FIQ_CSR_CUR    12'h7C2
 `define E203_FIQ_CSR_ERR    12'h7C3
+`define E203_FIQ_CSR_SEL    12'h7C5 // FIQ_SEL[i] 为 1 时外设 i 改送 FIC
 // FIQ MODIFICATION END
+// HS MODIFICATION BEGIN
+// 首层保存 x1..xN，N 可选 1..31。抢占时再存父级 mepc、mstatus、mcause、mtval。
+// 计数包含 CSR，因此必须能表示 35。首层保留原先的 124 字节布局。
+`define E203_HS_REG_COUNT       5'd31
+`define E203_HS_NEST_WORDS      ({1'b0, `E203_HS_REG_COUNT} + 6'd4)
+`define E203_HS_FRAME_SIZE      ({25'b0, `E203_HS_REG_COUNT, 2'b00})
+`define E203_HS_NEST_FRAME_SIZE (`E203_HS_FRAME_SIZE + 32'd16)
+`define E203_HS_CSR_INSP        12'h7C4
+// 同时在服的层数包含最外层 FIQ。深度限制和剩余空间检查同时生效。
+`define E203_HS_MAX_DEPTH       3'd4
+// 保留原先 1 KiB 硬件栈窗口，DTCM 最高 4 KiB 留给软件栈。
+// TOP 为窗口末端后一字节，LIMIT 为最低可写字节。软件和外部主机须避开。
+`define E203_HS_TOP   (`E203_DTCM_ADDR_BASE + (32'd1 << `E203_DTCM_ADDR_WIDTH) - 32'd4096)
+`define E203_HS_LIMIT (`E203_HS_TOP - 32'd1024)
+// HS MODIFICATION END
 //`ifdef E203_CFG_OITF_DEPTH_IS_1
 //  `define E203_OITF_DEPTH     1
 //  `define E203_OITF_DEPTH_IS_1

@@ -29,6 +29,8 @@
 
 module e203_core(
   // FIQ MODIFICATION BEGIN
+  input  [15:0] periph_irq, // 已同步的 SoC 外设请求，位 i 对应 PLIC ID i+1
+  output [15:0] fiq_sel,    // 逐源路由位，1 送 FIC，0 保留 PLIC
   input [`E203_FIC_IRQ_NUM-1:0] fic_irq_r, // 外部独立同步器的输出
   // FIQ MODIFICATION END
   output[`E203_PC_SIZE-1:0] inspect_pc,
@@ -251,6 +253,19 @@ module e203_core(
 
     `ifdef E203_HAS_DTCM //{
   input [`E203_ADDR_SIZE-1:0] dtcm_region_indic,
+  // HS MODIFICATION BEGIN
+  // HS_CTRL 的独立 DTCM 主口。完整地址在控制器校验后才转为 DTCM 内字节偏移。
+  output        hs2dtcm_icb_cmd_valid, // 字访问命令有效
+  input         hs2dtcm_icb_cmd_ready, // DTCM 仲裁器已接收命令
+  output [`E203_DTCM_ADDR_WIDTH-1:0] hs2dtcm_icb_cmd_addr, // DTCM 局部地址
+  output        hs2dtcm_icb_cmd_read,  // 1 为出栈读，0 为压栈写
+  output [31:0] hs2dtcm_icb_cmd_wdata, // 来自 RegFile 第二读口
+  output [3:0]  hs2dtcm_icb_cmd_wmask, // 4 个字节的写使能
+  input         hs2dtcm_icb_rsp_valid, // 本主口的响应有效
+  output        hs2dtcm_icb_rsp_ready, // HS_CTRL 可接收响应
+  input         hs2dtcm_icb_rsp_err,   // 本次访问出错
+  input  [31:0] hs2dtcm_icb_rsp_rdata, // 出栈返回的数据
+  // HS MODIFICATION END
   //////////////////////////////////////////////////////////////
   //////////////////////////////////////////////////////////////
   // The ICB Interface to DTCM
@@ -362,6 +377,9 @@ module e203_core(
   `endif//}
 
   wire oitf_empty;
+  // HS MODIFICATION BEGIN
+  wire hs_rf_unavailable; // 出栈时 IFU 暂不能用 x1 或任意 xN 预测 JALR
+  // HS MODIFICATION END
   wire [`E203_XLEN-1:0] rf2ifu_x1;
   wire [`E203_XLEN-1:0] rf2ifu_rs1;
   wire dec2ifu_rden;
@@ -436,7 +454,10 @@ module e203_core(
   `endif//}
 
                                  
-    .oitf_empty             (oitf_empty   ),
+  // HS MODIFICATION BEGIN
+    // 仅送往预测器的依赖条件附加硬件恢复状态，EXU 仍使用真实 OITF。
+    .oitf_empty             (oitf_empty & ~hs_rf_unavailable),
+  // HS MODIFICATION END
     .rf2ifu_x1              (rf2ifu_x1    ),
     .rf2ifu_rs1             (rf2ifu_rs1   ),
     .dec2ifu_rden           (dec2ifu_rden ),
@@ -545,7 +566,22 @@ module e203_core(
   // FIQ MODIFICATION END
 
   e203_exu u_e203_exu(
+  // HS MODIFICATION BEGIN
+    .hs_rf_unavailable       (hs_rf_unavailable),
+    .hs2dtcm_icb_cmd_valid   (hs2dtcm_icb_cmd_valid),
+    .hs2dtcm_icb_cmd_ready   (hs2dtcm_icb_cmd_ready),
+    .hs2dtcm_icb_cmd_addr    (hs2dtcm_icb_cmd_addr),
+    .hs2dtcm_icb_cmd_read    (hs2dtcm_icb_cmd_read),
+    .hs2dtcm_icb_cmd_wdata   (hs2dtcm_icb_cmd_wdata),
+    .hs2dtcm_icb_cmd_wmask   (hs2dtcm_icb_cmd_wmask),
+    .hs2dtcm_icb_rsp_valid   (hs2dtcm_icb_rsp_valid),
+    .hs2dtcm_icb_rsp_ready   (hs2dtcm_icb_rsp_ready),
+    .hs2dtcm_icb_rsp_err     (hs2dtcm_icb_rsp_err),
+    .hs2dtcm_icb_rsp_rdata   (hs2dtcm_icb_rsp_rdata),
+  // HS MODIFICATION END
   // FIQ MODIFICATION BEGIN
+    .periph_irq             (periph_irq),
+    .fiq_sel                (fiq_sel),
     .fic_irq_r             (fic_irq_r),
     .fiq                   (fiq),
     .fiq_id                (fiq_id),

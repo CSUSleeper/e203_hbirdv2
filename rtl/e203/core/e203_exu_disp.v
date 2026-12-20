@@ -27,6 +27,10 @@
 `include "e203_defines.v"
 
 module e203_exu_disp(
+  // HS MODIFICATION BEGIN
+  input  hs_busy,     // 保存、恢复、等待正式返回或故障时禁止新发射
+  input  hs_pop_busy, // 允许保持已到达提交级的同一条 mret 的 valid
+  // HS MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input  fiq_active, // FIQ 服务期间，返回前排空现场相关的访存
   // FIQ MODIFICATION END
@@ -221,6 +225,11 @@ module e203_exu_disp(
   // FIQ MODIFICATION BEGIN
                & (~disp_fiq_mret | oitf_empty)
   // FIQ MODIFICATION END
+  // HS MODIFICATION BEGIN
+               // 进入时 IFU 可填充 IR。出栈时原 mret 持续有效，分支提交级
+               // 保持 ready=0 直至全部 RF 写入完成，其后指令无法越过。
+               & (~hs_busy | (hs_pop_busy & disp_fiq_mret))
+  // HS MODIFICATION END
                  // If it was a WFI instruction commited halt req, then it will stall the disaptch
                & (~wfi_halt_exu_req)   
                  // No dependency

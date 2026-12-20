@@ -28,6 +28,9 @@
 
 
 module e203_exu_branchslv(
+  // HS MODIFICATION BEGIN
+  input hs_hold_mret, // 当前层是 FIQ 且寄存器尚未恢复，等待后再提交
+  // HS MODIFICATION END
 
   //   The BJP condition final result need to be resolved at ALU
   input  cmt_i_valid,  
@@ -66,8 +69,12 @@ module e203_exu_branchslv(
   wire brchmis_flush_ack_pre;
   wire brchmis_flush_req_pre;
 
-  assign brchmis_flush_req = brchmis_flush_req_pre & (~nonalu_excpirq_flush_req_raw);
-  assign brchmis_flush_ack_pre = brchmis_flush_ack & (~nonalu_excpirq_flush_req_raw);
+  // HS MODIFICATION BEGIN
+  // 同时挡住请求和返回给 ALU 的 ready。仅屏蔽 ack 仍会让 IFU 提前跳转。
+  wire hs_wait = cmt_i_mret & hs_hold_mret;
+  assign brchmis_flush_req = brchmis_flush_req_pre & ~nonalu_excpirq_flush_req_raw & ~hs_wait;
+  assign brchmis_flush_ack_pre = brchmis_flush_ack & ~nonalu_excpirq_flush_req_raw & ~hs_wait;
+  // HS MODIFICATION END
   // In Two stage impelmentation, several branch instructions are handled as below:
   //   * It is predicted at IFU, and target is handled in IFU. But 
   //             we need to check if it is predicted correctly or not. If not,

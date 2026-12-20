@@ -29,6 +29,8 @@
 
 module e203_cpu_top(
   // FIQ MODIFICATION BEGIN
+  input  [15:0] periph_irq, // 已同步的 SoC 外设请求，位 i 对应 PLIC ID i+1
+  output [15:0] fiq_sel,    // 逐源路由位，1 送 FIC，0 保留 PLIC
   input  [15:0] fic_irq_a, // 16 路高电平有效的异步快速中断输入
   // FIQ MODIFICATION END
   output [`E203_PC_SIZE-1:0] inspect_pc,
@@ -347,6 +349,8 @@ module e203_cpu_top(
 
   e203_cpu #(.MASTER(1)) u_e203_cpu(
   // FIQ MODIFICATION BEGIN
+    .periph_irq             (periph_irq),
+    .fiq_sel                (fiq_sel),
     .fic_irq_a (fic_irq_a),
   // FIQ MODIFICATION END
     .inspect_pc               (inspect_pc), 

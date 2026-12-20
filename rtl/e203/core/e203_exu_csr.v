@@ -27,7 +27,21 @@
 `include "e203_defines.v"
 
 module e203_exu_csr(
+  // HS MODIFICATION BEGIN
+  input         hs_csr_save,    // FIQ 之上又发生陷入，捕获本拍更新前的四个 CSR
+  input         hs_csr_restore, // 子级 mret 正式提交，同沿恢复父级架构状态
+  input  [1:0]  hs_csr_idx,     // 暂存字选择，0..3 对应 mepc、mstatus、mcause、mtval
+  output [31:0] hs_csr_rdata,   // HS_CTRL 写入 DTCM 的抢占前快照
+  input         hs_csr_we,      // 某个 CSR 读响应成功，只写暂存器，不能提前影响 mret
+  input  [31:0] hs_csr_wdata,   // 经 DTCM 仲裁路由回 HS 的出栈数据
+  output [31:0] csr_insp,      // 硬件栈当前完整地址，供 HS_CTRL 检查和寻址
+  input         hs_insp_we,    // 整帧保存成功或正式返回时写回
+  input  [31:0] hs_insp_wdata, // HS_CTRL 生成的新指针，优先于软件写
+  // HS MODIFICATION END
   // FIQ MODIFICATION BEGIN
+  output [15:0] fiq_sel,        // 0x7C5，每一位独立选择原外设的目的控制器
+  input  [15:0] fiq_sel_lock,   // 当前请求有效或有未消费的脉冲，对应位不可改路
+  output        csr_fiq_sel_we, // 有效路由写，通知 FIC 放弃旧查询
   output        csr_ier_we,     // 已提交的 IER 写脉冲
   output [15:0] csr_ier_wdata,  // IER 的新值
   input  [15:0] fic_ier,        // IER 当前值，供 CSR 读改写
@@ -117,8 +131,39 @@ wire wbck_csr_wen = csr_wr_en & csr_ena & (~csr_access_ilgl);
   // FIQ MODIFICATION BEGIN
 assign csr_ier_we = wbck_csr_wen & (csr_idx == `E203_FIQ_CSR_IER);
 assign csr_ier_wdata = wbck_csr_dat[15:0];
+// 复位走原 PLIC。活动的 FIQ 和其父级退出前禁止重配，避免在服编号
+// 改换外设。某一路仍在请求时只保护该位，其余空闲位允许同拍改写。
+// 软件应先停源并完成旧 PLIC 中断，再写入并读回确认，最后重新使能源。
+wire sel_fiq_sel = (csr_idx == `E203_FIQ_CSR_SEL);
+assign csr_fiq_sel_we = wbck_csr_wen & sel_fiq_sel & ~fiq_active;
+wire [15:0] fiq_sel_nxt = (fiq_sel & fiq_sel_lock) | (wbck_csr_dat[15:0] & ~fiq_sel_lock);
+sirv_gnrl_dfflr #(16) fiq_sel_dfflr (csr_fiq_sel_we, fiq_sel_nxt, fiq_sel, clk, rst_n);
   // FIQ MODIFICATION END
 wire read_csr_ena = csr_rd_en & csr_ena & (~csr_access_ilgl);
+  // HS MODIFICATION BEGIN
+
+  // INSP 是独立的 32 位机器态 CSR。只接受字对齐且能完整压入一帧的空栈顶。
+  // ISR、其内部异常或 Debug 暂停 ISR 期间不得改动在用的帧，非法写保持原值。
+  localparam [31:0] HS_TOP = `E203_HS_TOP;
+  localparam [31:0] HS_MIN_PTR = `E203_HS_LIMIT + `E203_HS_FRAME_SIZE;
+  wire sel_insp = (csr_idx == `E203_HS_CSR_INSP);
+  wire sw_insp_ok = (wbck_csr_dat[1:0] == 2'b00)
+                  & (wbck_csr_dat >= HS_MIN_PTR) & (wbck_csr_dat <= HS_TOP);
+  wire sw_insp_we = sel_insp & wbck_csr_wen & ~fiq_active & sw_insp_ok;
+  wire [31:0] insp_nxt = hs_insp_we ? hs_insp_wdata : wbck_csr_dat;
+  // 用常量异或编码非零复位值，复用原有低有效清零的 dfflr。
+  wire [31:0] insp_encoded_r;
+  sirv_gnrl_dfflr #(32) insp_dfflr (hs_insp_we | sw_insp_we, insp_nxt ^ HS_TOP,
+                                     insp_encoded_r, clk, rst_n);
+  assign csr_insp = insp_encoded_r ^ HS_TOP;
+
+  // 一组暂存器兼用于进入时快照和出栈时接收数据。只保存本配置实际可变的位。
+  // mepc[0] 恒零，MPP 固定机器态，mcause 只有中断标志与低五位可写。
+  wire [31:1] saved_epc;
+  wire [1:0]  saved_status; // {MPIE, MIE}
+  wire [5:0]  saved_cause;  // {Interrupt, Code[4:0]}
+  wire [31:0] saved_tval;
+  // HS MODIFICATION END
 
 wire [1:0] priv_mode = u_mode ? 2'b00 : 
                        s_mode ? 2'b01 :
@@ -155,7 +200,11 @@ wire status_mpie_ena  =
         // The Trap is taken
         cmt_status_ena;
 
-wire status_mpie_nxt    = 
+wire status_mpie_nxt    =
+    // HS MODIFICATION BEGIN
+    // 恢复父级原有 MPIE，不让子级 mret 的默认置一覆盖它。
+    hs_csr_restore ? saved_status[1] :
+    // HS MODIFICATION END
     //   See Priv SPEC:
     //       When a trap is taken from privilege mode y into privilege
     //       mode x, xPIE is set to the value of xIE;
@@ -178,7 +227,11 @@ sirv_gnrl_dfflr #(1) status_mpie_dfflr (status_mpie_ena, status_mpie_nxt, status
 //
     // The MIE Feilds will be updates same as MPIE
 wire status_mie_ena  = status_mpie_ena; 
-wire status_mie_nxt    = 
+wire status_mie_nxt    =
+    // HS MODIFICATION BEGIN
+    // 仅在 mret 握手沿恢复。最外层 mret 仍执行原来的 MIE <- MPIE。
+    hs_csr_restore ? saved_status[0] :
+    // HS MODIFICATION END
     //   See Priv SPEC:
     //       When a trap is taken from privilege mode y into privilege
     //       mode x, xPIE is set to the value of xIE,
@@ -504,10 +557,16 @@ assign tcm_cgstop = mcgstop_r[1];// Stop TCM  clock gating
 wire sel_mepc = (csr_idx == 12'h341);
 wire rd_mepc = sel_mepc & csr_rd_en;
 wire wr_mepc = sel_mepc & csr_wr_en;
-wire epc_ena = (wr_mepc & wbck_csr_wen) | cmt_epc_ena;
+  // HS MODIFICATION BEGIN
+wire epc_ena = (wr_mepc & wbck_csr_wen) | cmt_epc_ena | hs_csr_restore;
+  // HS MODIFICATION END
 wire [`E203_PC_SIZE-1:0] epc_r;
 wire [`E203_PC_SIZE-1:0] epc_nxt;
-assign epc_nxt[`E203_PC_SIZE-1:1] = cmt_epc_ena ? cmt_epc[`E203_PC_SIZE-1:1] : wbck_csr_dat[`E203_PC_SIZE-1:1];
+  // HS MODIFICATION BEGIN
+// Branchslv 在当前沿仍使用子级 epc_r。父级 mepc 只送到触发器 D 端。
+assign epc_nxt[`E203_PC_SIZE-1:1] = hs_csr_restore ? saved_epc :
+                                    cmt_epc_ena ? cmt_epc[`E203_PC_SIZE-1:1] : wbck_csr_dat[`E203_PC_SIZE-1:1];
+  // HS MODIFICATION END
 assign epc_nxt[0] = 1'b0;// Must not hold PC which will generate the misalign exception according to ISA
 sirv_gnrl_dfflr #(`E203_PC_SIZE) epc_dfflr (epc_ena, epc_nxt, epc_r, clk, rst_n);
 wire [`E203_XLEN-1:0] csr_mepc;
@@ -521,14 +580,22 @@ assign csr_epc_r = csr_mepc;
 wire sel_mcause = (csr_idx == 12'h342);
 wire rd_mcause = sel_mcause & csr_rd_en;
 wire wr_mcause = sel_mcause & csr_wr_en;
-wire cause_ena = (wr_mcause & wbck_csr_wen) | cmt_cause_ena;
+  // HS MODIFICATION BEGIN
+wire cause_ena = (wr_mcause & wbck_csr_wen) | cmt_cause_ena | hs_csr_restore;
+  // HS MODIFICATION END
 wire [`E203_XLEN-1:0] cause_r;
 wire [`E203_XLEN-1:0] cause_nxt;
-assign cause_nxt[31]  = cmt_cause_ena ? cmt_cause[31] : wbck_csr_dat[31];
+  // HS MODIFICATION BEGIN
+assign cause_nxt[31]  = hs_csr_restore ? saved_cause[5] :
+                        cmt_cause_ena ? cmt_cause[31] : wbck_csr_dat[31];
+  // HS MODIFICATION END
   // FIQ MODIFICATION BEGIN
 // FIQ 的机器中断原因编号为 16..31，需保留第 4 位。
 assign cause_nxt[30:5] = 26'b0;
-assign cause_nxt[4:0] = cmt_cause_ena ? cmt_cause[4:0] : wbck_csr_dat[4:0];
+  // HS MODIFICATION BEGIN
+assign cause_nxt[4:0] = hs_csr_restore ? saved_cause[4:0] :
+                        cmt_cause_ena ? cmt_cause[4:0] : wbck_csr_dat[4:0];
+  // HS MODIFICATION END
   // FIQ MODIFICATION END
 sirv_gnrl_dfflr #(`E203_XLEN) cause_dfflr (cause_ena, cause_nxt, cause_r, clk, rst_n);
 wire [`E203_XLEN-1:0] csr_mcause = cause_r;
@@ -541,14 +608,46 @@ wire sel_mbadaddr = (csr_idx == 12'h343);
 wire rd_mbadaddr = sel_mbadaddr & csr_rd_en;
 wire wr_mbadaddr = sel_mbadaddr & csr_wr_en;
 wire cmt_trap_badaddr_ena = cmt_badaddr_ena;
-wire badaddr_ena = (wr_mbadaddr & wbck_csr_wen) | cmt_trap_badaddr_ena;
+  // HS MODIFICATION BEGIN
+wire badaddr_ena = (wr_mbadaddr & wbck_csr_wen) | cmt_trap_badaddr_ena | hs_csr_restore;
+  // HS MODIFICATION END
 wire [`E203_ADDR_SIZE-1:0] badaddr_r;
 wire [`E203_ADDR_SIZE-1:0] badaddr_nxt;
-assign badaddr_nxt = cmt_trap_badaddr_ena ? cmt_badaddr : wbck_csr_dat[`E203_ADDR_SIZE-1:0];
+  // HS MODIFICATION BEGIN
+assign badaddr_nxt = hs_csr_restore ? saved_tval :
+                     cmt_trap_badaddr_ena ? cmt_badaddr : wbck_csr_dat[`E203_ADDR_SIZE-1:0];
+  // HS MODIFICATION END
 sirv_gnrl_dfflr #(`E203_ADDR_SIZE) badaddr_dfflr (badaddr_ena, badaddr_nxt, badaddr_r, clk, rst_n);
 wire [`E203_XLEN-1:0] csr_mbadaddr;
 wire dummy_1;
 assign {dummy_1,csr_mbadaddr} = {{`E203_XLEN+1-`E203_ADDR_SIZE{1'b0}},badaddr_r};
+
+  // HS MODIFICATION BEGIN
+  // 同一拍采样更新前的架构寄存器，故抢占不会把子级返回地址当作父级数据。
+  // HS_POP 的前四个响应依次装载 mtval、mcause、mstatus、mepc，错误响应不写。
+  // 两种写入时机互斥，压栈结束后可复用于 FIQ 内第一层普通异常的现场保护。
+  wire load_epc    = hs_csr_we & (hs_csr_idx == 2'd0);
+  wire load_status = hs_csr_we & (hs_csr_idx == 2'd1);
+  wire load_cause  = hs_csr_we & (hs_csr_idx == 2'd2);
+  wire load_tval   = hs_csr_we & (hs_csr_idx == 2'd3);
+  sirv_gnrl_dfflr #(31) save_epc_dfflr (hs_csr_save | load_epc,
+      hs_csr_save ? csr_mepc[31:1] : hs_csr_wdata[31:1], saved_epc, clk, rst_n);
+  sirv_gnrl_dfflr #(2) save_status_dfflr (hs_csr_save | load_status,
+      hs_csr_save ? {status_mpie_r, status_mie_r} : {hs_csr_wdata[7], hs_csr_wdata[3]},
+      saved_status, clk, rst_n);
+  sirv_gnrl_dfflr #(6) save_cause_dfflr (hs_csr_save | load_cause,
+      hs_csr_save ? {csr_mcause[31], csr_mcause[4:0]} : {hs_csr_wdata[31], hs_csr_wdata[4:0]},
+      saved_cause, clk, rst_n);
+  sirv_gnrl_dfflr #(32) save_tval_dfflr (hs_csr_save | load_tval,
+      hs_csr_save ? csr_mbadaddr : hs_csr_wdata, saved_tval, clk, rst_n);
+
+  // SRAM 中保存与软件读 CSR 相同的 32 位格式，包含固定的 MPP=11。
+  assign hs_csr_rdata = (hs_csr_idx == 2'd0) ? {saved_epc, 1'b0} :
+                        (hs_csr_idx == 2'd1) ? {19'b0, 2'b11, 3'b0, saved_status[1],
+                                                3'b0, saved_status[0], 3'b0} :
+                        (hs_csr_idx == 2'd2) ? {saved_cause[5], 26'b0, saved_cause[4:0]} :
+                                               saved_tval;
+  // HS MODIFICATION END
 
 // We dont support the delegation scheme, so no need to implement
 //   delegete registers
@@ -664,7 +763,11 @@ assign s_mode = 1'b0;
 assign h_mode = 1'b0;
 assign m_mode = 1'b1;
 assign read_csr_dat = `E203_XLEN'b0 
+  // HS MODIFICATION BEGIN
+               | ({32{csr_rd_en & sel_insp}} & csr_insp)
+  // HS MODIFICATION END
   // FIQ MODIFICATION BEGIN
+               | ({32{csr_rd_en & sel_fiq_sel}} & {16'b0, fiq_sel})
                | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_IER)}} & {16'b0, fic_ier})
                | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_REQ)}} & {16'b0, fic_int_req})
                | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_CUR)}} & {27'b0, fiq_active, fiq_current_id})

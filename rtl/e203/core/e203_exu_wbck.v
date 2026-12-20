@@ -28,6 +28,9 @@
 `include "e203_defines.v"
 
 module e203_exu_wbck(
+  // HS MODIFICATION BEGIN
+  input hs_busy, // 现场操作时禁止普通写回握手，避免丢失写回请求
+  // HS MODIFICATION END
 
   //////////////////////////////////////////////////////////////
   // The ALU Write-Back Interface
@@ -74,7 +77,10 @@ module e203_exu_wbck(
 
   //////////////////////////////////////////////////////////////
   // The Final arbitrated Write-Back Interface
-  wire rf_wbck_o_ready = 1'b1; // Regfile is always ready to be write because it just has 1 w-port
+  // HS MODIFICATION BEGIN
+  // 进入和出栈启动均要求 OITF 空；仍显式反压两个上游，确保单写口互斥。
+  wire rf_wbck_o_ready = ~hs_busy;
+  // HS MODIFICATION END
 
   wire wbck_i_ready;
   wire wbck_i_valid;

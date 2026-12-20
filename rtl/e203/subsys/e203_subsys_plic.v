@@ -42,6 +42,10 @@ module e203_subsys_plic(
   output                         plic_icb_rsp_err,
   output [`E203_XLEN-1:0]        plic_icb_rsp_rdata,
 
+  // FIQ MODIFICATION BEGIN
+  input  [15:0] fiq_sel,    // CPU 内的路由 CSR，复位全零，全部外设送 PLIC
+  output [15:0] periph_irq, // 同步后的原始外设请求，送 CPU 选择快速中断源
+  // FIQ MODIFICATION END
   output plic_ext_irq,
 
   input  wdg_irq_a,
@@ -95,22 +99,17 @@ module e203_subsys_plic(
       .rst_n    (rst_n) 
   );
 
-  wire plic_irq_i_0  = wdg_irq_r;
-  wire plic_irq_i_1  = rtc_irq_r;
-  wire plic_irq_i_2  = uart0_irq;
-  wire plic_irq_i_3  = uart1_irq;
-  wire plic_irq_i_4  = uart2_irq;
-  wire plic_irq_i_5  = qspi0_irq;
-  wire plic_irq_i_6  = qspi1_irq;   
-  wire plic_irq_i_7  = qspi2_irq;
-  wire plic_irq_i_8  = pwm_irq_0;
-  wire plic_irq_i_9  = pwm_irq_1;
-  wire plic_irq_i_10 = pwm_irq_2;
-  wire plic_irq_i_11 = pwm_irq_3;
-  wire plic_irq_i_12 = i2c0_mst_irq;
-  wire plic_irq_i_13 = i2c1_mst_irq;
-  wire plic_irq_i_14 = gpioA_irq;
-  wire plic_irq_i_15 = gpioB_irq; 
+  // FIQ MODIFICATION BEGIN
+  // 维持原外设编号。WDG、RTC 已在上方完成同步，其他外设与 PLIC、
+  // CPU 常开时钟同源。PLIC 的 0 号保留，periph_irq[i] 对应 PLIC ID i+1。
+  assign periph_irq = {gpioB_irq, gpioA_irq, i2c1_mst_irq, i2c0_mst_irq,
+                       pwm_irq_3, pwm_irq_2, pwm_irq_1, pwm_irq_0,
+                       qspi2_irq, qspi1_irq, qspi0_irq, uart2_irq,
+                       uart1_irq, uart0_irq, rtc_irq_r, wdg_irq_r};
+  // 在 PLIC 网关之前断开已经转给 FIC 的外设，避免留下新的 pending。
+  // 先前已经登记的中断仍按 PLIC 的 claim / complete 规则处理。
+  wire [15:0] plic_irq_i = periph_irq & ~fiq_sel;
+  // FIQ MODIFICATION END
 
   sirv_plic_top u_sirv_plic_top(
     .clk             (clk   ),
@@ -126,23 +125,24 @@ module e203_subsys_plic(
     .i_icb_rsp_ready (plic_icb_rsp_ready),
     .i_icb_rsp_rdata (plic_icb_rsp_rdata),
   
-    .io_devices_0_0  (plic_irq_i_0 ),
-    .io_devices_0_1  (plic_irq_i_1 ),
-    .io_devices_0_2  (plic_irq_i_2 ),
-    .io_devices_0_3  (plic_irq_i_3 ),
-    .io_devices_0_4  (plic_irq_i_4 ),
-    .io_devices_0_5  (plic_irq_i_5 ),
-    .io_devices_0_6  (plic_irq_i_6 ),
-    .io_devices_0_7  (plic_irq_i_7 ),
-    .io_devices_0_8  (plic_irq_i_8 ),
-    .io_devices_0_9  (plic_irq_i_9 ),
-    .io_devices_0_10 (plic_irq_i_10),
-    .io_devices_0_11 (plic_irq_i_11),
-    .io_devices_0_12 (plic_irq_i_12),
-    .io_devices_0_13 (plic_irq_i_13),
-    .io_devices_0_14 (plic_irq_i_14),
-    .io_devices_0_15 (plic_irq_i_15),
-
+  // FIQ MODIFICATION BEGIN
+    .io_devices_0_0  (plic_irq_i[0]),
+    .io_devices_0_1  (plic_irq_i[1]),
+    .io_devices_0_2  (plic_irq_i[2]),
+    .io_devices_0_3  (plic_irq_i[3]),
+    .io_devices_0_4  (plic_irq_i[4]),
+    .io_devices_0_5  (plic_irq_i[5]),
+    .io_devices_0_6  (plic_irq_i[6]),
+    .io_devices_0_7  (plic_irq_i[7]),
+    .io_devices_0_8  (plic_irq_i[8]),
+    .io_devices_0_9  (plic_irq_i[9]),
+    .io_devices_0_10 (plic_irq_i[10]),
+    .io_devices_0_11 (plic_irq_i[11]),
+    .io_devices_0_12 (plic_irq_i[12]),
+    .io_devices_0_13 (plic_irq_i[13]),
+    .io_devices_0_14 (plic_irq_i[14]),
+    .io_devices_0_15 (plic_irq_i[15]),
+  // FIQ MODIFICATION END
     .io_harts_0_0    (plic_ext_irq ) 
   );
 

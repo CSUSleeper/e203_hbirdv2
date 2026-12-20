@@ -29,6 +29,14 @@
 `include "e203_defines.v"
 
 module e203_exu_commit(
+  // HS MODIFICATION BEGIN
+  input  fiq_has_parent, // HS 当前在服层是否有父级，不能用正在查询的 ID 代替
+  output hs_csr_save,    // 在陷入覆盖 CSR 的同一沿取走父级旧值
+  output hs_csr_restore, // 当前 mret 正式生效时装回父级，保持返回目标不变
+  input hs_can_push, // 栈空间和状态允许本次 FIQ
+  input hs_busy,     // 硬件操作期间暂缓异步 Debug 入口
+  input hs_pop_done, // 最后一个通用寄存器已恢复，可正式提交 mret
+  // HS MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input         fiq_entry_valid, // 已查表且仍有资格的 FIQ
   input         fiq_wakeup,      // 不依赖全局 MIE 的 WFI 唤醒源
@@ -176,8 +184,16 @@ module e203_exu_commit(
   wire                      cmt_dret_ena;
 
   wire nonalu_excpirq_flush_req_raw;
+  // HS MODIFICATION BEGIN
+  // 普通陷入层的 mret 不需恢复 FIQ。这个条件只影响分支返回握手，
+  // 不影响下方 fiq_return_req 的产生，避免先等 mret 提交再出栈的循环。
+  wire hs_hold_mret;
+  // HS MODIFICATION END
 
   e203_exu_branchslv u_e203_exu_branchslv(
+  // HS MODIFICATION BEGIN
+    .hs_hold_mret            (hs_hold_mret),
+  // HS MODIFICATION END
     .cmt_i_ready             (alu_brchmis_cmt_i_ready    ),
     .cmt_i_valid             (alu_cmt_i_valid   ),  
     .cmt_i_rv32              (alu_cmt_i_rv32    ),  
@@ -224,7 +240,10 @@ module e203_exu_commit(
   // FIQ MODIFICATION BEGIN
   // 普通陷入与 FIQ 共用 mepc/MPIE。普通陷入未退完时禁止 FIQ 进入；
   // FIQ 内发生同步异常时，其 mret 只退普通层，不能提前释放 FIC。
-  // 这里只记录配对深度，软件仍需保护嵌套异常可能覆盖的 CSR。
+  // HS MODIFICATION BEGIN
+  // FIQ 被第一层普通陷入打断时，用空闲的 CSR 暂存区保护 FIQ。
+  // 普通陷入内部若再发生普通陷入，仍按原 E203 约定由普通处理程序管理。
+  // HS MODIFICATION END
   wire [7:0] normal_depth_r;
   wire in_normal_trap = |normal_depth_r;
   wire normal_enter = cmt_epc_ena & ~fiq_enter;
@@ -234,11 +253,19 @@ module e203_exu_commit(
   sirv_gnrl_dfflr #(8) depth_dfflr (depth_ena, depth_nxt, normal_depth_r, clk, rst_n);
 
   assign core_fiq_allow = status_mie_r & ~dbg_mode & ~dbg_step_r & ~in_normal_trap;
-  // 本版没有父级硬件现场，禁止开启嵌套。优先级比较及父级号恢复保留在 FIC。
-  localparam FIQ_NEST_SUPPORTED = 1'b0;
-  assign core_fiq_nest_en = FIQ_NEST_SUPPORTED & fiq_active & core_fiq_allow;
-  // 查询可以与 OITF 排空重叠，最终接纳必须通过 excp 中的 oitf_empty 检查。
-  assign core_fiq_block = amo_wait | dbg_irq_r | dbg_halt_r;
+  // HS MODIFICATION BEGIN
+  // 陷入自动清 MIE。ISR 重新置 MIE 后，只有更高优先级的源才可抢占。
+  // 普通 IRQ 在 FIQ 在服期间仍被 EXCP 屏蔽，HS 忙或空间不足不接纳新层。
+  assign core_fiq_nest_en = fiq_active & core_fiq_allow & hs_can_push;
+  // FIQ 之间的父级快照随帧写入 DTCM。普通陷入期间禁止 FIQ，因而可复用
+  // 同组暂存器保存被普通异常打断的 FIQ，普通 mret 不对 FIC 或 INSP 做操作。
+  assign hs_csr_save = fiq_active & ~in_normal_trap & cmt_epc_ena;
+  assign hs_csr_restore = (fiq_return & fiq_has_parent)
+                        | (fiq_active & normal_leave & (normal_depth_r == 8'd1));
+  // 查询可与 OITF 排空重叠，最终接纳仍须通过 EXCP 的 oitf_empty 检查。
+  assign core_fiq_block = amo_wait | dbg_irq_r | dbg_halt_r | ~hs_can_push;
+  assign hs_hold_mret = fiq_active & ~in_normal_trap & ~dbg_mode & ~hs_pop_done;
+  // HS MODIFICATION END
   assign core_fiq_kill = (commit_trap & ~fiq_enter) | cmt_dret_ena | cmt_mret_ena;
 
   // 只认可当前 FIQ 的 mret，不以通用的 flush 或分支重定向代替返回。
@@ -250,6 +277,9 @@ module e203_exu_commit(
 
 
   e203_exu_excp u_e203_exu_excp(
+  // HS MODIFICATION BEGIN
+    .hs_busy                 (hs_busy),
+  // HS MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fiq_entry_valid       (fiq_entry_valid),
     .fiq_wakeup            (fiq_wakeup),

@@ -31,6 +31,8 @@ module e203_cpu #(
     parameter MASTER = 1
 )(
   // FIQ MODIFICATION BEGIN
+  input  [15:0] periph_irq, // 已同步的 SoC 外设请求，位 i 对应 PLIC ID i+1
+  output [15:0] fiq_sel,    // 逐源路由位，1 送 FIC，0 保留 PLIC
   input  [15:0] fic_irq_a, // 16 路高电平有效的异步快速中断输入
   // FIQ MODIFICATION END
   output [`E203_PC_SIZE-1:0] inspect_pc,
@@ -432,6 +434,14 @@ module e203_cpu #(
   `endif//}
 
   `ifdef E203_HAS_DTCM //{
+  // HS MODIFICATION BEGIN
+  // 独立主口由 EXU 经 Core 直接到 DTCM，保留原 LSU 和外部通路。
+  wire hs2dtcm_icb_cmd_valid, hs2dtcm_icb_cmd_ready, hs2dtcm_icb_cmd_read;
+  wire [`E203_DTCM_ADDR_WIDTH-1:0] hs2dtcm_icb_cmd_addr;
+  wire [31:0] hs2dtcm_icb_cmd_wdata, hs2dtcm_icb_rsp_rdata;
+  wire [3:0] hs2dtcm_icb_cmd_wmask;
+  wire hs2dtcm_icb_rsp_valid, hs2dtcm_icb_rsp_ready, hs2dtcm_icb_rsp_err;
+  // HS MODIFICATION END
   wire                               lsu2dtcm_icb_cmd_valid;
   wire                               lsu2dtcm_icb_cmd_ready;
   wire [`E203_DTCM_ADDR_WIDTH-1:0]   lsu2dtcm_icb_cmd_addr; 
@@ -530,7 +540,21 @@ module e203_cpu #(
 
 
   e203_core u_e203_core(
+  // HS MODIFICATION BEGIN
+    .hs2dtcm_icb_cmd_valid   (hs2dtcm_icb_cmd_valid),
+    .hs2dtcm_icb_cmd_ready   (hs2dtcm_icb_cmd_ready),
+    .hs2dtcm_icb_cmd_addr    (hs2dtcm_icb_cmd_addr),
+    .hs2dtcm_icb_cmd_read    (hs2dtcm_icb_cmd_read),
+    .hs2dtcm_icb_cmd_wdata   (hs2dtcm_icb_cmd_wdata),
+    .hs2dtcm_icb_cmd_wmask   (hs2dtcm_icb_cmd_wmask),
+    .hs2dtcm_icb_rsp_valid   (hs2dtcm_icb_rsp_valid),
+    .hs2dtcm_icb_rsp_ready   (hs2dtcm_icb_rsp_ready),
+    .hs2dtcm_icb_rsp_err     (hs2dtcm_icb_rsp_err),
+    .hs2dtcm_icb_rsp_rdata   (hs2dtcm_icb_rsp_rdata),
+  // HS MODIFICATION END
   // FIQ MODIFICATION BEGIN
+    .periph_irq             (periph_irq),
+    .fiq_sel                (fiq_sel),
     .fic_irq_r (fic_irq_r),
   // FIQ MODIFICATION END
     .inspect_pc            (inspect_pc),
@@ -853,6 +877,18 @@ module e203_cpu #(
 
   `ifdef E203_HAS_DTCM //{
   e203_dtcm_ctrl u_e203_dtcm_ctrl(
+  // HS MODIFICATION BEGIN
+    .hs2dtcm_icb_cmd_valid   (hs2dtcm_icb_cmd_valid),
+    .hs2dtcm_icb_cmd_ready   (hs2dtcm_icb_cmd_ready),
+    .hs2dtcm_icb_cmd_addr    (hs2dtcm_icb_cmd_addr),
+    .hs2dtcm_icb_cmd_read    (hs2dtcm_icb_cmd_read),
+    .hs2dtcm_icb_cmd_wdata   (hs2dtcm_icb_cmd_wdata),
+    .hs2dtcm_icb_cmd_wmask   (hs2dtcm_icb_cmd_wmask),
+    .hs2dtcm_icb_rsp_valid   (hs2dtcm_icb_rsp_valid),
+    .hs2dtcm_icb_rsp_ready   (hs2dtcm_icb_rsp_ready),
+    .hs2dtcm_icb_rsp_err     (hs2dtcm_icb_rsp_err),
+    .hs2dtcm_icb_rsp_rdata   (hs2dtcm_icb_rsp_rdata),
+  // HS MODIFICATION END
     .tcm_cgstop   (tcm_cgstop),
 
     .dtcm_active  (dtcm_active),

@@ -458,6 +458,10 @@ module e203_subsys_main(
   wire                         mem_icb_rsp_err  ;
   wire [`E203_XLEN-1:0]        mem_icb_rsp_rdata;
 
+  // FIQ MODIFICATION BEGIN
+  wire [15:0] fiq_sel;    // 同一份 CSR 同时控制 PLIC 输入屏蔽和 FIC 源选择
+  wire [15:0] periph_irq; // WDG、RTC 已同步，其余来自同一 hfclk 域
+  // FIQ MODIFICATION END
   wire  plic_ext_irq;
   wire  clint_sft_irq;
   wire  clint_tmr_irq;
@@ -471,6 +475,8 @@ module e203_subsys_main(
 
   e203_cpu_top u_e203_cpu_top(
   // FIQ MODIFICATION BEGIN
+    .periph_irq             (periph_irq),
+    .fiq_sel                (fiq_sel),
     .fic_irq_a (fic_irq_a),
   // FIQ MODIFICATION END
 
@@ -655,6 +661,10 @@ module e203_subsys_main(
     .plic_icb_rsp_err       (plic_icb_rsp_err  ),
     .plic_icb_rsp_rdata     (plic_icb_rsp_rdata),
 
+  // FIQ MODIFICATION BEGIN
+    .periph_irq             (periph_irq),
+    .fiq_sel                (fiq_sel),
+  // FIQ MODIFICATION END
     .plic_ext_irq           (plic_ext_irq),
 
     .wdg_irq_a              (aon_wdg_irq_a),

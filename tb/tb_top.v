@@ -304,7 +304,14 @@ module tb_top();
   wire jtag_DRV_TDO = 1'b0;
 
 
+  // FIQ MODIFICATION BEGIN
+  // 未施加外部激励时保持低电平，避免路由回 PLIC 后悬空引脚污染 FIC。
+  reg [15:0] tb_fic_irq = 16'b0;
+  // FIQ MODIFICATION END
 e203_soc_top u_e203_soc_top(
+   // FIQ MODIFICATION BEGIN
+   .fic_irq_a(tb_fic_irq),
+   // FIQ MODIFICATION END
    
    .hfextclk(hfclk),
    .hfxoscen(),

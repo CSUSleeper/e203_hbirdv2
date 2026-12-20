@@ -27,6 +27,9 @@
 
 
 module e203_exu_excp(
+  // HS MODIFICATION BEGIN
+  input hs_busy, // 暂缓 Debug 抢占，避免丢失等待恢复的 mret 或暴露部分现场
+  // HS MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input         fiq_entry_valid, // 已查表且仍有资格的 FIQ
   input         fiq_wakeup,      // 不依赖全局 MIE 的 WFI 唤醒源
@@ -330,7 +333,11 @@ module e203_exu_excp(
   sirv_gnrl_dfflr #(1) step_req_dfflr (step_req_ena, step_req_nxt, step_req_r, clk, rst_n);
 
       // The debug-mode will mask off the debug-mode-entry
-  wire dbg_entry_mask  = dbg_mode;
+  // HS MODIFICATION BEGIN
+  // 同时作用于 dbg_entry_req 和 nonalu_dbg_entry_req_raw，保证 mret 能完成。
+  // 原有电平式 Debug 请求在硬件事务退出后重新参与仲裁。
+  wire dbg_entry_mask = dbg_mode | hs_busy;
+  // HS MODIFICATION END
   assign dbg_entry_req = (~dbg_entry_mask) & (
                   // Why do we put a AMO_wait here, because the AMO instructions 
                   //   is atomic, we must wait it to complete its all atomic operations

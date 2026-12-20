@@ -1,6 +1,84 @@
 # E203 公共向量快速中断 RTL
 
-本版面向方案一至三。原来的 PLIC、CLINT 和 Debug 通路保留。16 路快速中断共用一张独立的 64 字节向量表。进入和返回复用原有机器态陷入、冲刷及 `mret` 路径。Core 默认禁止嵌套，ISR 仍须自行保护用到的通用寄存器。
+归档的公共版本面向方案一至三。原来的 PLIC、CLINT 和 Debug 通路保留。16 路快速中断共用一张独立的 64 字节向量表。进入和返回复用原有机器态陷入、冲刷及 `mret` 路径。Core 默认禁止嵌套，ISR 仍须自行保护用到的通用寄存器。
+
+## 当前工程的外设中断路由
+
+当前方案一增加了机器态 CSR **FIQ_SEL（0x7C5）**。低 16 位逐源选择外设去向，复位为 0，高 16 位读零、写忽略。原 PLIC 的编号、优先级和 claim/complete 接口保留。CLINT 及 Debug 不经过这个选择器。下文第 1 节起记录归档的公共版本，当前硬件压栈与四层嵌套见 [E203_HS.md](E203_HS.md)。
+
+| FIQ_SEL[i] | 外设 i 的去向 | FIC 的 INTi 取自 |
+|---|---|---|
+| 0 | PLIC ID i+1 | 原有独立外部输入 `fic_irq_a[i]`，经两级同步 |
+| 1 | FIC INTi | 片内外设 i，同编号外部输入被隔离 |
+
+`FIQ_SEL` 选择去向，`IER`（0x7C0）控制 FIC 仲裁使能。选了 FIC 后再清 IER 只会屏蔽快速中断，外设不会自动改走 PLIC。选回 PLIC 时，如果不使用同编号外部引脚的快速中断，也应清对应 IER 位。FPGA 封装的独立输入仍来自 GPIOB[15:0]。若同一物理信号还触发 GPIO 控制器的中断，软件须单独管理两者的使能。
+
+```mermaid
+flowchart LR
+    SRC["原 16 路外设，含已同步的 WDG / RTC"] --> P{"FIQ_SEL[i]"}
+    P -->|0| G["PLIC 网关 ID i+1"]
+    P -->|1| M["FIC INTi 输入选择"]
+    PIN["外部引脚 i"] --> S["e203_irq_sync"]
+    S -->|FIQ_SEL 为 0| M
+    M --> F["FIC / IER"]
+    G -->|ext_irq| C["EXU 提交级"]
+    F --> V["IVT_CTRL"]
+    V --> C
+```
+
+### 外设、编号和向量表
+
+| 位号 / FIC ID | 外设 | PLIC ID | IVT 地址 |
+|---:|---|---:|---|
+| 0 | WDG | 1 | `0x1005_0000` |
+| 1 | RTC | 2 | `0x1005_0004` |
+| 2 | UART0 | 3 | `0x1005_0008` |
+| 3 | UART1 | 4 | `0x1005_000C` |
+| 4 | UART2 | 5 | `0x1005_0010` |
+| 5 | QSPI0 | 6 | `0x1005_0014` |
+| 6 | QSPI1 | 7 | `0x1005_0018` |
+| 7 | QSPI2 | 8 | `0x1005_001C` |
+| 8 | PWM0 | 9 | `0x1005_0020` |
+| 9 | PWM1 | 10 | `0x1005_0024` |
+| 10 | PWM2 | 11 | `0x1005_0028` |
+| 11 | PWM3 | 12 | `0x1005_002C` |
+| 12 | I2C0 主机 | 13 | `0x1005_0030` |
+| 13 | I2C1 主机 | 14 | `0x1005_0034` |
+| 14 | GPIOA 汇总 | 15 | `0x1005_0038` |
+| 15 | GPIOB 汇总 | 16 | `0x1005_003C` |
+
+### UART1 软件配置
+
+UART1 对应位 3，掩码为 8。示例假定当前在主程序初始化阶段，UART1 中断源已关闭、旧请求已处理，`uart1_fiq_isr` 和 `config_error` 由应用提供。
+
+```asm
+    csrci mstatus, 8
+    csrci 0x7c0, 8
+    li    t0, 0x10050000
+    la    t1, uart1_fiq_isr
+    sw    t1, 12(t0)
+    fence iorw, iorw
+    csrsi 0x7c5, 8           # UART1 -> FIC INT3
+    csrr  t0, 0x7c5
+    andi  t0, t0, 8
+    beqz  t0, config_error
+    csrsi 0x7c0, 8           # 允许 INT3 参与仲裁
+    csrsi mstatus, 8
+    # 再按 UART1 的使用方式打开外设中断
+```
+
+切回时先停源，清除 UART 自身的中断条件，退出 ISR 后再执行 `csrci 0x7c0, 8`、`csrci 0x7c5, 8` 并读回确认。普通路径另需配置 PLIC ID 4 的优先级、使能与阈值、`mtvec`、`mie.MEIE` 和 `mstatus.MIE`。运行期间改路时，注意恢复调用前的全局使能状态。对位号 5 至 15 使用寄存器掩码配合 `csrs` / `csrc`，CSR 立即数只有五位。
+
+- FIQ 在服期间，路由写入整体忽略。其他时间如果外设仍拉高请求或有尚未消费的脉冲，对应位保持旧值，空闲位可写。有效写会撤销旧向量查询。写后应读回确认。
+- 先停源并处理完 PLIC 已登记的请求，再修改路由。路由选择只影响后续输入，不能撤销已置位的 PLIC pending 或代替 claim/complete。快速 ISR 清外设中断条件后执行 `mret`，无需访问 PLIC claim/complete。
+- QSPI1、QSPI2、PWM0～3 输出脉冲。选到 FIC 且 IER 使能时，常开时钟把事件保持到正式接纳。每路最多保留一笔，期间多次脉冲合并，接纳同拍的新脉冲保留，清 IER 可丢弃该路待处理脉冲。其他源和外部引脚仍按电平响应。
+- [e203_subsys_plic.v](../rtl/e203/subsys/e203_subsys_plic.v) 在网关前屏蔽改路的输入。[e203_exu_csr.v](../rtl/e203/core/e203_exu_csr.v) 存储路由选择位。[e203_exu.v](../rtl/e203/core/e203_exu.v) 选择同步后的输入并保持短脉冲。`e203_subsys_main`、`e203_cpu_top`、`e203_cpu` 和 `e203_core` 传递 `periph_irq[15:0]` 和 `fiq_sel[15:0]`。宏地址见 `e203_defines.v`。原 `tb_top` 的外部引脚默认保持低电平。
+
+### 路由自检
+
+在工程根目录运行 `python3 vsim/fiq_route/run.py`，使用 Icarus、Python 3.6 及以上和 Nuclei RV32 工具链。支持通过 `CROSS_COMPILE` 指定工具前缀。
+
+[route.S](../vsim/fiq_route/route.S) 通过 UART1 的 APB 寄存器产生三次 TX FIFO 空中断，INT3 和 PLIC ID 4 全程使能。路由依次为 0、8、0，仿真中 `mcause` 依次为 `0x8000000B`、`0x80000013`、`0x8000000B`。普通 ISR 两次读出 ID 4 并完成中断，快速 ISR 只发生一次硬件压栈和返回。[check.sv](../vsim/fiq_route/check.sv) 还在第二个用例向 PWM0 输出注入一拍脉冲，验证 WFI 唤醒、INT8 进入、返回及 PLIC ID 9 未挂起。
 
 ## 1. 模块层次与数据流
 
