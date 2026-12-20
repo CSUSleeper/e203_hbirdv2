@@ -19,7 +19,14 @@ module tb_top();
   `define PC_TMR_IRQ_BEFOR_MRET `E203_PC_SIZE'h800000d6
   `define PC_AFTER_SETMTVEC     `E203_PC_SIZE'h8000015C
 
-  wire [`E203_XLEN-1:0] x3 = `EXU.u_e203_exu_regfile.rf_r[3];
+  // SHADOW MODIFICATION BEGIN
+  // 在任一组内跳到 finish 都检查当前组的 gp，避免 ISR 失败时误读主程序结果。
+  wire [`E203_XLEN-1:0] x3 = `EXU.bank_sel ? `EXU.u_e203_exu_regfile_shadow.rf_r[3]
+                                          : `EXU.u_e203_exu_regfile.rf_r[3];
+  // 仿真默认没有外部引脚激励。片内 UART 等仍由程序访问真实外设触发。
+  reg [15:0] tb_fic_irq_a;
+  initial tb_fic_irq_a = 16'b0;
+  // SHADOW MODIFICATION END
   wire [`E203_PC_SIZE-1:0] pc = `EXU.u_e203_exu_commit.alu_cmt_i_pc;
   wire [`E203_PC_SIZE-1:0] pc_vld = `EXU.u_e203_exu_commit.alu_cmt_i_valid;
 
@@ -305,6 +312,9 @@ module tb_top();
 
 
 e203_soc_top u_e203_soc_top(
+   // SHADOW MODIFICATION BEGIN
+   .fic_irq_a(tb_fic_irq_a),
+   // SHADOW MODIFICATION END
    
    .hfextclk(hfclk),
    .hfxoscen(),

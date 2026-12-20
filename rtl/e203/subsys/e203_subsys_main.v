@@ -459,6 +459,11 @@ module e203_subsys_main(
   wire [`E203_XLEN-1:0]        mem_icb_rsp_rdata;
 
   wire  plic_ext_irq;
+  // SHADOW MODIFICATION BEGIN
+  // 由同一份 CSR 同时控制 PLIC 的屏蔽和 FIC 的输入选择。
+  wire [15:0] periph_irq;
+  wire [15:0] fiq_sel;
+  // SHADOW MODIFICATION END
   wire  clint_sft_irq;
   wire  clint_tmr_irq;
 
@@ -470,6 +475,10 @@ module e203_subsys_main(
 
 
   e203_cpu_top u_e203_cpu_top(
+  // SHADOW MODIFICATION BEGIN
+    .periph_irq            (periph_irq),
+    .fiq_sel               (fiq_sel),
+  // SHADOW MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fic_irq_a (fic_irq_a),
   // FIQ MODIFICATION END
@@ -643,6 +652,10 @@ module e203_subsys_main(
 
 
  e203_subsys_plic u_e203_subsys_plic(
+  // SHADOW MODIFICATION BEGIN
+    .periph_irq            (periph_irq),
+    .fiq_sel               (fiq_sel),
+  // SHADOW MODIFICATION END
     .plic_icb_cmd_valid     (plic_icb_cmd_valid),
     .plic_icb_cmd_ready     (plic_icb_cmd_ready),
     .plic_icb_cmd_addr      (plic_icb_cmd_addr ),

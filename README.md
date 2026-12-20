@@ -3,6 +3,18 @@ Hummingbirdv2 E203 Core and SoC
 
 [![Deploy Documentation](https://github.com/riscv-mcu/e203_hbirdv2/workflows/Deploy%20Documentation/badge.svg)](https://doc.nucleisys.com/hbirdv2)
 
+## E203 快速中断方案二 · 影子寄存器
+
+本工程在公共向量快速中断版本上实现了两组独立的通用寄存器。主程序使用 RF0，Core 正式接纳快速中断（FIQ）时切到 RF1，对应的 `mret` 提交时切回 RF0。主程序的寄存器值始终保存在 RF0，换组无需访问 DTCM。
+
+- **双组寄存器**　复用原有 `e203_exu_regfile`，在 EXU 内新增 RF1。`bank_sel` 同时选择两个源操作数、普通和长指令写回目标，以及 IFU 预测 JALR 使用的寄存器。
+- **中断通路**　保留 PLIC、CLINT、FIC 和独立向量表。软件通过 `FIQ_SEL`（CSR `0x7C5`）逐路选择 PLIC 或 FIC，复位时所有片内外设仍走 PLIC。
+- **使用限制**　同一时间只处理一层 FIQ。RF1 不继承 RF0 的值，ISR 必须自行准备所需的地址和寄存器，使用栈时还要初始化 RF1 的 `sp`。两组共享 CSR。
+
+建议先按 [UART1 仿真步骤](doc/E203_UART1_FIQ.md) 运行 [uart1_fiq.S](vsim/uart1_fiq.S)，观察 RF0 和 RF1 中不同的 `s1`、`sp`。详见[方案二设计与验证记录](doc/E203_SHADOW.md)和[公共快速中断设计](doc/E203_FIQ.md)。
+
+---
+
 > [!NOTE]
 > **Hummingbird E603** is now available —— a 64-bit RISC-V core you can
 freely use for academic and non-commercial projects.  

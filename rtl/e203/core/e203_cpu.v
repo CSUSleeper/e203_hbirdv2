@@ -30,6 +30,10 @@
 module e203_cpu #(
     parameter MASTER = 1
 )(
+  // SHADOW MODIFICATION BEGIN
+  input  [15:0] periph_irq, // 同一 hfclk 域的片内中断，WDG 和 RTC 已同步
+  output [15:0] fiq_sel,    // 每一位控制一路外设，0 送 PLIC，1 送 FIC
+  // SHADOW MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input  [15:0] fic_irq_a, // 16 路高电平有效的异步快速中断输入
   // FIQ MODIFICATION END
@@ -530,6 +534,10 @@ module e203_cpu #(
 
 
   e203_core u_e203_core(
+  // SHADOW MODIFICATION BEGIN
+    .periph_irq            (periph_irq),
+    .fiq_sel               (fiq_sel),
+  // SHADOW MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fic_irq_r (fic_irq_r),
   // FIQ MODIFICATION END

@@ -28,6 +28,10 @@
 `include "e203_defines.v"
 
 module e203_core(
+  // SHADOW MODIFICATION BEGIN
+  input  [15:0] periph_irq, // 同一 hfclk 域的片内中断，WDG 和 RTC 已同步
+  output [15:0] fiq_sel,    // 每一位控制一路外设，0 送 PLIC，1 送 FIC
+  // SHADOW MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input [`E203_FIC_IRQ_NUM-1:0] fic_irq_r, // 外部独立同步器的输出
   // FIQ MODIFICATION END
@@ -545,6 +549,10 @@ module e203_core(
   // FIQ MODIFICATION END
 
   e203_exu u_e203_exu(
+  // SHADOW MODIFICATION BEGIN
+    .periph_irq            (periph_irq),
+    .fiq_sel               (fiq_sel),
+  // SHADOW MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fic_irq_r             (fic_irq_r),
     .fiq                   (fiq),

@@ -27,6 +27,10 @@
 `include "e203_defines.v"
 
 module e203_exu_csr(
+  // SHADOW MODIFICATION BEGIN
+  input  [15:0] fiq_sel_lock, // 有效电平、已采样请求或正在查表/处理时保护原路由
+  output [15:0] fiq_sel,      // 机器态 CSR 0x7C5，复位后全部外设仍走 PLIC
+  // SHADOW MODIFICATION END
   // FIQ MODIFICATION BEGIN
   output        csr_ier_we,     // 已提交的 IER 写脉冲
   output [15:0] csr_ier_wdata,  // IER 的新值
@@ -118,6 +122,12 @@ wire wbck_csr_wen = csr_wr_en & csr_ena & (~csr_access_ilgl);
 assign csr_ier_we = wbck_csr_wen & (csr_idx == `E203_FIQ_CSR_IER);
 assign csr_ier_wdata = wbck_csr_dat[15:0];
   // FIQ MODIFICATION END
+  // SHADOW MODIFICATION BEGIN
+  // 沿用既有 CSR 提交许可和读改写结果。锁定位保持，其他位独立更新。
+  wire wr_fiq_sel = wbck_csr_wen & (csr_idx == `E203_FIQ_CSR_SEL);
+  wire [15:0] fiq_sel_nxt = (fiq_sel & fiq_sel_lock) | (wbck_csr_dat[15:0] & ~fiq_sel_lock);
+  sirv_gnrl_dfflr #(16) fiq_sel_dfflr (wr_fiq_sel, fiq_sel_nxt, fiq_sel, clk, rst_n);
+  // SHADOW MODIFICATION END
 wire read_csr_ena = csr_rd_en & csr_ena & (~csr_access_ilgl);
 
 wire [1:0] priv_mode = u_mode ? 2'b00 : 
@@ -664,6 +674,9 @@ assign s_mode = 1'b0;
 assign h_mode = 1'b0;
 assign m_mode = 1'b1;
 assign read_csr_dat = `E203_XLEN'b0 
+  // SHADOW MODIFICATION BEGIN
+               | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_SEL)}} & {16'b0, fiq_sel})
+  // SHADOW MODIFICATION END
   // FIQ MODIFICATION BEGIN
                | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_IER)}} & {16'b0, fic_ier})
                | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_REQ)}} & {16'b0, fic_int_req})

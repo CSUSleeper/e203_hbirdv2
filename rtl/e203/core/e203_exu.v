@@ -27,6 +27,10 @@
 `include "e203_defines.v"
 
 module e203_exu(
+  // SHADOW MODIFICATION BEGIN
+  input  [15:0] periph_irq, // 同一 hfclk 域的片内中断，WDG 和 RTC 已同步
+  output [15:0] fiq_sel,    // 每一位控制一路外设，0 送 PLIC，1 送 FIC
+  // SHADOW MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input  [15:0] fic_irq_r,       // 已在 CPU 内独立同步的快速中断源
   output        fiq,             // FIC 发往 IVT_CTRL 的查表请求
@@ -218,22 +222,50 @@ module e203_exu(
   wire [`E203_RFIDX_WIDTH-1:0] rf_wbck_rdidx;
 
 
+  // SHADOW MODIFICATION BEGIN
+  // 方案二只有一个在服 FIQ，直接复用 FIC 的在服寄存器作 BankSel。
+  // 进入/退出沿之前的写回仍属于原组，沿后新指令的所有读口同时切到新组。
+  // 非 FIQ 冲刷、向量查询以及未提交的 mret 均不改变这个选择。
+  wire bank_sel;
+  wire [`E203_XLEN-1:0] rf0_rs1, rf0_rs2, rf0_x1;
+  wire [`E203_XLEN-1:0] rf1_rs1, rf1_rs2, rf1_x1;
+  wire rf0_wen = rf_wbck_ena & ~bank_sel;
+  wire rf1_wen = rf_wbck_ena &  bank_sel;
+  assign rf_rs1    = bank_sel ? rf1_rs1 : rf0_rs1;
+  assign rf_rs2    = bank_sel ? rf1_rs2 : rf0_rs2;
+  // IFU 的普通 JALR 取下方 rf2ifu_rs1，ret 走独立的 x1 快速通路。
+  assign rf2ifu_x1 = bank_sel ? rf1_x1  : rf0_x1;
+
+  // RF0 保留原实例名。普通写回和长指令写回先走原仲裁器，再分配到当前组。
   e203_exu_regfile u_e203_exu_regfile(
     .read_src1_idx (i_rs1idx ),
     .read_src2_idx (i_rs2idx ),
-    .read_src1_dat (rf_rs1),
-    .read_src2_dat (rf_rs2),
-    
-    .x1_r          (rf2ifu_x1),
-                    
-    .wbck_dest_wen (rf_wbck_ena),
+    .read_src1_dat (rf0_rs1),
+    .read_src2_dat (rf0_rs2),
+    .x1_r          (rf0_x1),
+    .wbck_dest_wen (rf0_wen),
     .wbck_dest_idx (rf_wbck_rdidx),
     .wbck_dest_dat (rf_wbck_wdat),
-                                 
     .test_mode     (test_mode),
-    .clk           (clk          ),
-    .rst_n         (rst_n        ) 
+    .clk           (clk),
+    .rst_n         (rst_n)
   );
+
+  // RF1 独立保留中断现场，x0 在两组中都恒为零。没有跨组复制或软件 SP 共享。
+  e203_exu_regfile u_e203_exu_regfile_shadow(
+    .read_src1_idx (i_rs1idx),
+    .read_src2_idx (i_rs2idx),
+    .read_src1_dat (rf1_rs1),
+    .read_src2_dat (rf1_rs2),
+    .x1_r          (rf1_x1),
+    .wbck_dest_wen (rf1_wen),
+    .wbck_dest_idx (rf_wbck_rdidx),
+    .wbck_dest_dat (rf_wbck_wdat),
+    .test_mode     (test_mode),
+    .clk           (clk),
+    .rst_n         (rst_n)
+  );
+  // SHADOW MODIFICATION END
 
   wire dec_rs1en;
   wire dec_rs2en;
@@ -357,6 +389,9 @@ module e203_exu(
   wire fiq_active;
   wire [3:0] fiq_current_id;
   // FIQ MODIFICATION END
+  // SHADOW MODIFICATION BEGIN
+  assign bank_sel = fiq_active;
+  // SHADOW MODIFICATION END
 
   e203_exu_disp u_e203_exu_disp(
   // FIQ MODIFICATION BEGIN
@@ -787,10 +822,29 @@ module e203_exu(
   wire fiq_pending, fiq_wakeup, fiq_entry_valid, fic_busy;
   // 预留给后续现场切换控制。请求与实际返回分开，普通重定向不产生这些事件。
   wire fiq_enter, fiq_return_req, fiq_return;
+  // SHADOW MODIFICATION BEGIN
+  // PWM 的 events_o 可为单拍脉冲。只保持已路由并已使能的片内 PWM 事件，
+  // 直到正式接纳或关闭使能。使用常开时钟，WFI 停钟时也不会漏采。
+  wire [3:0] pwm_pending_r;
+  wire [15:0] fiq_take_mask = fiq_enter ? (16'b1 << fiq_id) : 16'b0;
+  wire [3:0] pwm_ier = csr_ier_we ? csr_ier_wdata[11:8] : fic_ier[11:8];
+  wire [3:0] pwm_pending_nxt = (pwm_pending_r | periph_irq[11:8])
+                             & fiq_sel[11:8] & pwm_ier & ~fiq_take_mask[11:8];
+  sirv_gnrl_dffr #(4) pwm_pending_dffr (pwm_pending_nxt, pwm_pending_r, clk_aon, rst_n);
+
+  // 外部电平继续经过 e203_irq_sync，再逐位选择外部或片内来源。
+  // 片内电平在 PLIC 入口按同一 fiq_sel 屏蔽，两条路径不会同时接收该外设。
+  wire [15:0] fic_irq_mux = (fic_irq_r & ~fiq_sel) | (periph_irq & fiq_sel)
+                          | {4'b0, pwm_pending_r, 8'b0};
+  wire [15:0] fiq_sel_lock = periph_irq | fic_irq_mux | fic_int_req
+                           | {16{fic_busy | fiq_active}};
+  // SHADOW MODIFICATION END
   e203_fic u_e203_fic (
     .clk                   (clk_aon),
     .rst_n                 (rst_n),
-    .fic_irq_r             (fic_irq_r),
+  // SHADOW MODIFICATION BEGIN
+    .fic_irq_r             (fic_irq_mux),
+  // SHADOW MODIFICATION END
     .csr_ier_we            (csr_ier_we),
     .csr_ier_wdata         (csr_ier_wdata),
     .fic_ier               (fic_ier),
@@ -955,6 +1009,10 @@ module e203_exu(
 
 
   e203_exu_csr u_e203_exu_csr(
+  // SHADOW MODIFICATION BEGIN
+    .fiq_sel_lock          (fiq_sel_lock),
+    .fiq_sel               (fiq_sel),
+  // SHADOW MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .csr_ier_we            (csr_ier_we),
     .csr_ier_wdata         (csr_ier_wdata),
