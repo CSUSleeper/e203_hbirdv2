@@ -28,6 +28,9 @@
 `include "e203_defines.v"
 
 module e203_cpu_top(
+  // FIQ MODIFICATION BEGIN
+  input  [15:0] fic_irq_a, // 16 路高电平有效的异步快速中断输入
+  // FIQ MODIFICATION END
   output [`E203_PC_SIZE-1:0] inspect_pc,
   output inspect_dbg_irq      ,
   output inspect_mem_cmd_valid,
@@ -343,6 +346,9 @@ module e203_cpu_top(
     `endif
 
   e203_cpu #(.MASTER(1)) u_e203_cpu(
+  // FIQ MODIFICATION BEGIN
+    .fic_irq_a (fic_irq_a),
+  // FIQ MODIFICATION END
     .inspect_pc               (inspect_pc), 
     .inspect_dbg_irq          (inspect_dbg_irq      ),
     .inspect_mem_cmd_valid    (inspect_mem_cmd_valid), 

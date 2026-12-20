@@ -30,6 +30,9 @@
 module e203_cpu #(
     parameter MASTER = 1
 )(
+  // FIQ MODIFICATION BEGIN
+  input  [15:0] fic_irq_a, // 16 路高电平有效的异步快速中断输入
+  // FIQ MODIFICATION END
   output [`E203_PC_SIZE-1:0] inspect_pc,
   output inspect_dbg_irq      ,
   output inspect_mem_cmd_valid,
@@ -374,8 +377,15 @@ module e203_cpu #(
   wire ext_irq_r;
   wire sft_irq_r;
   wire tmr_irq_r;
+  // FIQ MODIFICATION BEGIN
+  wire [15:0] fic_irq_r; // 常开时钟域同步后的独立电平
+  // FIQ MODIFICATION END
 
   e203_irq_sync  #(.MASTER(MASTER)) u_e203_irq_sync(
+  // FIQ MODIFICATION BEGIN
+    .fic_irq_a (fic_irq_a),
+    .fic_irq_r (fic_irq_r),
+  // FIQ MODIFICATION END
     .clk       (clk_aon  ),
     .rst_n     (rst_aon  ),
                          
@@ -520,6 +530,9 @@ module e203_cpu #(
 
 
   e203_core u_e203_core(
+  // FIQ MODIFICATION BEGIN
+    .fic_irq_r (fic_irq_r),
+  // FIQ MODIFICATION END
     .inspect_pc            (inspect_pc),
 
 

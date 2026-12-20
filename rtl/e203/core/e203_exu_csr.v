@@ -27,6 +27,15 @@
 `include "e203_defines.v"
 
 module e203_exu_csr(
+  // FIQ MODIFICATION BEGIN
+  output        csr_ier_we,     // 已提交的 IER 写脉冲
+  output [15:0] csr_ier_wdata,  // IER 的新值
+  input  [15:0] fic_ier,        // IER 当前值，供 CSR 读改写
+  input  [15:0] fic_int_req,    // 电平状态，含被屏蔽源
+  input  [15:0] fic_vec_fault,  // 向量故障隔离位
+  input         fiq_active,     // 当前 FIQ 有效位
+  input  [3:0]  fiq_current_id, // 当前已接纳的 FIQ 编号
+  // FIQ MODIFICATION END
   input nonflush_cmt_ena,
 `ifdef E203_HAS_NICE
   output nice_xs_off,
@@ -105,6 +114,10 @@ assign csr_access_ilgl = 1'b0
 
 // Only toggle when need to read or write to save power
 wire wbck_csr_wen = csr_wr_en & csr_ena & (~csr_access_ilgl);
+  // FIQ MODIFICATION BEGIN
+assign csr_ier_we = wbck_csr_wen & (csr_idx == `E203_FIQ_CSR_IER);
+assign csr_ier_wdata = wbck_csr_dat[15:0];
+  // FIQ MODIFICATION END
 wire read_csr_ena = csr_rd_en & csr_ena & (~csr_access_ilgl);
 
 wire [1:0] priv_mode = u_mode ? 2'b00 : 
@@ -512,8 +525,11 @@ wire cause_ena = (wr_mcause & wbck_csr_wen) | cmt_cause_ena;
 wire [`E203_XLEN-1:0] cause_r;
 wire [`E203_XLEN-1:0] cause_nxt;
 assign cause_nxt[31]  = cmt_cause_ena ? cmt_cause[31] : wbck_csr_dat[31];
-assign cause_nxt[30:4] = 27'b0;
-assign cause_nxt[3:0] = cmt_cause_ena ? cmt_cause[3:0] : wbck_csr_dat[3:0];
+  // FIQ MODIFICATION BEGIN
+// FIQ 的机器中断原因编号为 16..31，需保留第 4 位。
+assign cause_nxt[30:5] = 26'b0;
+assign cause_nxt[4:0] = cmt_cause_ena ? cmt_cause[4:0] : wbck_csr_dat[4:0];
+  // FIQ MODIFICATION END
 sirv_gnrl_dfflr #(`E203_XLEN) cause_dfflr (cause_ena, cause_nxt, cause_r, clk, rst_n);
 wire [`E203_XLEN-1:0] csr_mcause = cause_r;
 
@@ -648,6 +664,12 @@ assign s_mode = 1'b0;
 assign h_mode = 1'b0;
 assign m_mode = 1'b1;
 assign read_csr_dat = `E203_XLEN'b0 
+  // FIQ MODIFICATION BEGIN
+               | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_IER)}} & {16'b0, fic_ier})
+               | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_REQ)}} & {16'b0, fic_int_req})
+               | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_CUR)}} & {27'b0, fiq_active, fiq_current_id})
+               | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_ERR)}} & {16'b0, fic_vec_fault})
+  // FIQ MODIFICATION END
                //| ({`E203_XLEN{rd_ustatus  }} & csr_ustatus  )
                | ({`E203_XLEN{rd_mstatus  }} & csr_mstatus  )
                | ({`E203_XLEN{rd_mie      }} & csr_mie      )

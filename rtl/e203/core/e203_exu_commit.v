@@ -29,6 +29,21 @@
 `include "e203_defines.v"
 
 module e203_exu_commit(
+  // FIQ MODIFICATION BEGIN
+  input         fiq_entry_valid, // 已查表且仍有资格的 FIQ
+  input         fiq_wakeup,      // 不依赖全局 MIE 的 WFI 唤醒源
+  input         fiq_pending,     // 等待查询的 FIQ 优先于普通 IRQ
+  input         fiq_active,      // 已接纳的 FIQ 尚未返回
+  input  [3:0]  fiq_id,          // 本次锁存的向量编号
+  input  [31:0] ivt_rsp_pc,      // 绝对入口地址
+  output        fiq_enter,       // FIQ 获胜且冲刷握手完成
+  output core_fiq_allow,    // 当前特权、全局中断与普通陷入状态允许 FIQ
+  output core_fiq_nest_en,  // 由 Core 决定当前现场是否可被抢占
+  output core_fiq_block,    // 临时不可打断
+  output core_fiq_kill,     // 其它陷入和返回撤销旧的查询
+  output fiq_return_req,    // 当前 FIQ 自身的有效 mret 请求
+  output fiq_return,        // 该 mret 的返回重定向生效
+  // FIQ MODIFICATION END
   output  commit_mret,
   output  commit_trap,
   output  core_wfi,
@@ -206,9 +221,44 @@ module e203_exu_commit(
   wire alu_excp_cmt_i_ready;
 
   wire cmt_ena;
+  // FIQ MODIFICATION BEGIN
+  // 普通陷入与 FIQ 共用 mepc/MPIE。普通陷入未退完时禁止 FIQ 进入；
+  // FIQ 内发生同步异常时，其 mret 只退普通层，不能提前释放 FIC。
+  // 这里只记录配对深度，软件仍需保护嵌套异常可能覆盖的 CSR。
+  wire [7:0] normal_depth_r;
+  wire in_normal_trap = |normal_depth_r;
+  wire normal_enter = cmt_epc_ena & ~fiq_enter;
+  wire normal_leave = cmt_mret_ena & ~dbg_mode & in_normal_trap & ~excpirq_flush_req;
+  wire depth_ena = (normal_enter & ~(&normal_depth_r)) | normal_leave;
+  wire [7:0] depth_nxt = normal_enter ? normal_depth_r + 8'd1 : normal_depth_r - 8'd1;
+  sirv_gnrl_dfflr #(8) depth_dfflr (depth_ena, depth_nxt, normal_depth_r, clk, rst_n);
+
+  assign core_fiq_allow = status_mie_r & ~dbg_mode & ~dbg_step_r & ~in_normal_trap;
+  // 本版没有父级硬件现场，禁止开启嵌套。优先级比较及父级号恢复保留在 FIC。
+  localparam FIQ_NEST_SUPPORTED = 1'b0;
+  assign core_fiq_nest_en = FIQ_NEST_SUPPORTED & fiq_active & core_fiq_allow;
+  // 查询可以与 OITF 排空重叠，最终接纳必须通过 excp 中的 oitf_empty 检查。
+  assign core_fiq_block = amo_wait | dbg_irq_r | dbg_halt_r;
+  assign core_fiq_kill = (commit_trap & ~fiq_enter) | cmt_dret_ena | cmt_mret_ena;
+
+  // 只认可当前 FIQ 的 mret，不以通用的 flush 或分支重定向代替返回。
+  assign fiq_return_req = fiq_active & ~in_normal_trap & ~dbg_mode
+                        & alu_cmt_i_valid & alu_cmt_i_mret
+                        & ~nonalu_excpirq_flush_req_raw & ~excpirq_flush_req;
+  assign fiq_return = fiq_return_req & cmt_mret_ena;
+  // FIQ MODIFICATION END
 
 
   e203_exu_excp u_e203_exu_excp(
+  // FIQ MODIFICATION BEGIN
+    .fiq_entry_valid       (fiq_entry_valid),
+    .fiq_wakeup            (fiq_wakeup),
+    .fiq_pending           (fiq_pending),
+    .fiq_active            (fiq_active),
+    .fiq_id                (fiq_id),
+    .ivt_rsp_pc            (ivt_rsp_pc),
+    .fiq_enter             (fiq_enter),
+  // FIQ MODIFICATION END
     .commit_trap           (commit_trap     ),
     .core_wfi              (core_wfi        ),
     .wfi_halt_ifu_req      (wfi_halt_ifu_req),

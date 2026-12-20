@@ -77,6 +77,19 @@ module e203_biu(
 
   //output                         ifu2biu_replay,
   `endif//}
+  // FIQ MODIFICATION BEGIN
+  // 核内 IVT 的 ICB 分支，响应按原分流器的未完成事务顺序返回。
+  output        ivt_icb_cmd_valid,
+  input         ivt_icb_cmd_ready,
+  output [31:0] ivt_icb_cmd_addr,
+  output        ivt_icb_cmd_read,
+  output [31:0] ivt_icb_cmd_wdata,
+  output [3:0]  ivt_icb_cmd_wmask,
+  input         ivt_icb_rsp_valid,
+  output        ivt_icb_rsp_ready,
+  input         ivt_icb_rsp_err,
+  input  [31:0] ivt_icb_rsp_rdata,
+  // FIQ MODIFICATION END
 
 
 
@@ -223,8 +236,12 @@ module e203_biu(
 
   
   // The SPLT_NUM is the sum of following components
-  //   * ppi, clint, plic, SystemITF, Fast-IO, IFU-err 
-      localparam BIU_SPLT_I_NUM_0 = 4;
+  // FIQ MODIFICATION BEGIN
+  // 固定分支 IFU 错误、IVT、PPI、CLINT、PLIC，另按原配置加入 MEM、FIO。
+  localparam BIU_SPLT_I_NUM_0 = 5;
+  wire [1:0] ivt_icb_cmd_burst, ivt_icb_cmd_beat, ivt_icb_cmd_size;
+  wire ivt_icb_cmd_lock, ivt_icb_cmd_excl;
+  // FIQ MODIFICATION END
 
   `ifdef E203_HAS_MEM_ITF //{
       localparam BIU_SPLT_I_NUM_1 = (BIU_SPLT_I_NUM_0 + 1);
@@ -612,6 +629,9 @@ module e203_biu(
   //CMD Channel
   assign {
                              ifuerr_icb_cmd_valid
+  // FIQ MODIFICATION BEGIN
+                           , ivt_icb_cmd_valid
+  // FIQ MODIFICATION END
                            , ppi_icb_cmd_valid
                            , clint_icb_cmd_valid
                            , plic_icb_cmd_valid
@@ -625,6 +645,9 @@ module e203_biu(
 
   assign {
                              ifuerr_icb_cmd_addr
+  // FIQ MODIFICATION BEGIN
+                           , ivt_icb_cmd_addr
+  // FIQ MODIFICATION END
                            , ppi_icb_cmd_addr
                            , clint_icb_cmd_addr
                            , plic_icb_cmd_addr
@@ -638,6 +661,9 @@ module e203_biu(
 
   assign {
                              ifuerr_icb_cmd_read
+  // FIQ MODIFICATION BEGIN
+                           , ivt_icb_cmd_read
+  // FIQ MODIFICATION END
                            , ppi_icb_cmd_read
                            , clint_icb_cmd_read
                            , plic_icb_cmd_read
@@ -651,6 +677,9 @@ module e203_biu(
 
   assign {
                              ifuerr_icb_cmd_wdata
+  // FIQ MODIFICATION BEGIN
+                           , ivt_icb_cmd_wdata
+  // FIQ MODIFICATION END
                            , ppi_icb_cmd_wdata
                            , clint_icb_cmd_wdata
                            , plic_icb_cmd_wdata
@@ -664,6 +693,9 @@ module e203_biu(
 
   assign {
                              ifuerr_icb_cmd_wmask
+  // FIQ MODIFICATION BEGIN
+                           , ivt_icb_cmd_wmask
+  // FIQ MODIFICATION END
                            , ppi_icb_cmd_wmask
                            , clint_icb_cmd_wmask
                            , plic_icb_cmd_wmask
@@ -677,6 +709,9 @@ module e203_biu(
                          
   assign {
                              ifuerr_icb_cmd_burst
+  // FIQ MODIFICATION BEGIN
+                           , ivt_icb_cmd_burst
+  // FIQ MODIFICATION END
                            , ppi_icb_cmd_burst
                            , clint_icb_cmd_burst
                            , plic_icb_cmd_burst
@@ -690,6 +725,9 @@ module e203_biu(
                          
   assign {
                              ifuerr_icb_cmd_beat
+  // FIQ MODIFICATION BEGIN
+                           , ivt_icb_cmd_beat
+  // FIQ MODIFICATION END
                            , ppi_icb_cmd_beat
                            , clint_icb_cmd_beat
                            , plic_icb_cmd_beat
@@ -703,6 +741,9 @@ module e203_biu(
                          
   assign {
                              ifuerr_icb_cmd_lock
+  // FIQ MODIFICATION BEGIN
+                           , ivt_icb_cmd_lock
+  // FIQ MODIFICATION END
                            , ppi_icb_cmd_lock
                            , clint_icb_cmd_lock
                            , plic_icb_cmd_lock
@@ -716,6 +757,9 @@ module e203_biu(
 
   assign {
                              ifuerr_icb_cmd_excl
+  // FIQ MODIFICATION BEGIN
+                           , ivt_icb_cmd_excl
+  // FIQ MODIFICATION END
                            , ppi_icb_cmd_excl
                            , clint_icb_cmd_excl
                            , plic_icb_cmd_excl
@@ -729,6 +773,9 @@ module e203_biu(
                            
   assign {
                              ifuerr_icb_cmd_size
+  // FIQ MODIFICATION BEGIN
+                           , ivt_icb_cmd_size
+  // FIQ MODIFICATION END
                            , ppi_icb_cmd_size
                            , clint_icb_cmd_size
                            , plic_icb_cmd_size
@@ -742,6 +789,9 @@ module e203_biu(
 
   assign splt_bus_icb_cmd_ready = {
                              ifuerr_icb_cmd_ready
+  // FIQ MODIFICATION BEGIN
+                           , ivt_icb_cmd_ready
+  // FIQ MODIFICATION END
                            , ppi_icb_cmd_ready
                            , clint_icb_cmd_ready
                            , plic_icb_cmd_ready
@@ -756,6 +806,9 @@ module e203_biu(
   //RSP Channel
   assign splt_bus_icb_rsp_valid = {
                              ifuerr_icb_rsp_valid
+  // FIQ MODIFICATION BEGIN
+                           , ivt_icb_rsp_valid
+  // FIQ MODIFICATION END
                            , ppi_icb_rsp_valid
                            , clint_icb_rsp_valid
                            , plic_icb_rsp_valid
@@ -769,6 +822,9 @@ module e203_biu(
 
   assign splt_bus_icb_rsp_err = {
                              ifuerr_icb_rsp_err
+  // FIQ MODIFICATION BEGIN
+                           , ivt_icb_rsp_err
+  // FIQ MODIFICATION END
                            , ppi_icb_rsp_err
                            , clint_icb_rsp_err
                            , plic_icb_rsp_err
@@ -782,6 +838,9 @@ module e203_biu(
 
   assign splt_bus_icb_rsp_excl_ok = {
                              ifuerr_icb_rsp_excl_ok
+  // FIQ MODIFICATION BEGIN
+                           , 1'b0 // IVT 仅支持普通访存
+  // FIQ MODIFICATION END
                            , ppi_icb_rsp_excl_ok
                            , clint_icb_rsp_excl_ok
                            , plic_icb_rsp_excl_ok
@@ -795,6 +854,9 @@ module e203_biu(
 
   assign splt_bus_icb_rsp_rdata = {
                              ifuerr_icb_rsp_rdata
+  // FIQ MODIFICATION BEGIN
+                           , ivt_icb_rsp_rdata
+  // FIQ MODIFICATION END
                            , ppi_icb_rsp_rdata
                            , clint_icb_rsp_rdata
                            , plic_icb_rsp_rdata
@@ -808,6 +870,9 @@ module e203_biu(
 
   assign {
                              ifuerr_icb_rsp_ready
+  // FIQ MODIFICATION BEGIN
+                           , ivt_icb_rsp_ready
+  // FIQ MODIFICATION END
                            , ppi_icb_rsp_ready
                            , clint_icb_rsp_ready
                            , plic_icb_rsp_ready
@@ -820,7 +885,13 @@ module e203_biu(
                            } = splt_bus_icb_rsp_ready;
 
   wire buf_icb_cmd_ppi = ppi_icb_enable & (buf_icb_cmd_addr[`E203_PPI_BASE_REGION] ==  ppi_region_indic[`E203_PPI_BASE_REGION]);
-  wire buf_icb_sel_ppi = buf_icb_cmd_ppi & (~buf_icb_cmd_ifu);
+  // FIQ MODIFICATION BEGIN
+  // 在 PPI 窗口内截取精确的 64 字节。IFU 取指仍走 PPI 原有错误分支。
+  localparam [31:0] IVT_BASE = `E203_IVT_BASE;
+  wire buf_icb_sel_ivt = buf_icb_cmd_ppi & ~buf_icb_cmd_ifu &
+                         (buf_icb_cmd_addr[31:6] == IVT_BASE[31:6]);
+  wire buf_icb_sel_ppi = buf_icb_cmd_ppi & ~buf_icb_cmd_ifu & ~buf_icb_sel_ivt;
+  // FIQ MODIFICATION END
 
   wire buf_icb_cmd_clint = clint_icb_enable & (buf_icb_cmd_addr[`E203_CLINT_BASE_REGION] ==  clint_region_indic[`E203_CLINT_BASE_REGION]);
   wire buf_icb_sel_clint = buf_icb_cmd_clint & (~buf_icb_cmd_ifu);
@@ -846,6 +917,9 @@ module e203_biu(
   wire buf_icb_sel_mem = mem_icb_enable 
                              & (~buf_icb_sel_ifuerr)
                              & (~buf_icb_sel_ppi)
+  // FIQ MODIFICATION BEGIN
+                             & (~buf_icb_sel_ivt)
+  // FIQ MODIFICATION END
                              & (~buf_icb_sel_clint)
                              & (~buf_icb_sel_plic)
                           `ifdef E203_HAS_FIO //{
@@ -857,6 +931,9 @@ module e203_biu(
   wire [BIU_SPLT_I_NUM-1:0] buf_icb_splt_indic = 
       {
                              buf_icb_sel_ifuerr
+  // FIQ MODIFICATION BEGIN
+                           , buf_icb_sel_ivt
+  // FIQ MODIFICATION END
                            , buf_icb_sel_ppi
                            , buf_icb_sel_clint
                            , buf_icb_sel_plic

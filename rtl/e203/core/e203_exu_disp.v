@@ -27,6 +27,9 @@
 `include "e203_defines.v"
 
 module e203_exu_disp(
+  // FIQ MODIFICATION BEGIN
+  input  fiq_active, // FIQ 服务期间，返回前排空现场相关的访存
+  // FIQ MODIFICATION END
   input  wfi_halt_exu_req,
   output wfi_halt_exu_ack,
 
@@ -133,6 +136,10 @@ module e203_exu_disp(
   // Both fence and fencei need to make sure all outstanding instruction have been completed
   wire disp_fence_fencei   = (disp_i_info_grp == `E203_DECINFO_GRP_BJP) & 
                                ( disp_i_info [`E203_DECINFO_BJP_FENCE] | disp_i_info [`E203_DECINFO_BJP_FENCEI]);   
+  // FIQ MODIFICATION BEGIN
+  wire disp_fiq_mret = fiq_active & (disp_i_info_grp == `E203_DECINFO_GRP_BJP)
+                     & disp_i_info[`E203_DECINFO_BJP_MRET];
+  // FIQ MODIFICATION END
 
   // Since any instruction will need to be dispatched to ALU, we dont need the gate here
   //   wire   disp_i_ready_pos = disp_alu & disp_o_alu_ready;
@@ -211,6 +218,9 @@ module e203_exu_disp(
                  (disp_csr ? oitf_empty : 1'b1)
                  // To handle the Fence: just stall dispatch until the OITF is empty
                & (disp_fence_fencei ? oitf_empty : 1'b1)
+  // FIQ MODIFICATION BEGIN
+               & (~disp_fiq_mret | oitf_empty)
+  // FIQ MODIFICATION END
                  // If it was a WFI instruction commited halt req, then it will stall the disaptch
                & (~wfi_halt_exu_req)   
                  // No dependency

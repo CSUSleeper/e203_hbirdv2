@@ -28,6 +28,9 @@
 `include "e203_defines.v"
 
 module e203_core(
+  // FIQ MODIFICATION BEGIN
+  input [`E203_FIC_IRQ_NUM-1:0] fic_irq_r, // 外部独立同步器的输出
+  // FIQ MODIFICATION END
   output[`E203_PC_SIZE-1:0] inspect_pc,
 
   `ifdef E203_HAS_CSR_NICE//{
@@ -482,8 +485,76 @@ module e203_core(
   wire commit_mret;
   wire commit_trap;
   wire excp_active;
+  // FIQ MODIFICATION BEGIN
+  // FIC 位于 EXU，向量控制器和向量表位于 Core，与 BIU 共用时钟源。
+  wire fiq, ivt_req_ready, ivt_rsp_valid, ivt_rsp_ready, ivt_rsp_err;
+  wire [3:0] fiq_id;
+  wire [31:0] ivt_rsp_pc;
+  wire ivt_rd_cmd_valid, ivt_rd_cmd_ready;
+  wire [5:0] ivt_rd_cmd_addr;
+  wire ivt_rd_rsp_valid, ivt_rd_rsp_ready, ivt_rd_rsp_err;
+  wire [31:0] ivt_rd_rsp_rdata;
+  wire ivt_icb_cmd_valid, ivt_icb_cmd_ready, ivt_icb_cmd_read;
+  wire [31:0] ivt_icb_cmd_addr, ivt_icb_cmd_wdata;
+  wire [3:0] ivt_icb_cmd_wmask;
+  wire ivt_icb_rsp_valid, ivt_icb_rsp_ready, ivt_icb_rsp_err;
+  wire [31:0] ivt_icb_rsp_rdata;
+
+  e203_ivt_ctrl u_e203_ivt_ctrl (
+    .fiq                   (fiq),
+    .fiq_id                (fiq_id),
+    .ivt_req_ready         (ivt_req_ready),
+    .ivt_rsp_valid         (ivt_rsp_valid),
+    .ivt_rsp_ready         (ivt_rsp_ready),
+    .ivt_rsp_err           (ivt_rsp_err),
+    .ivt_rsp_pc            (ivt_rsp_pc),
+    .rd_cmd_valid          (ivt_rd_cmd_valid),
+    .rd_cmd_ready          (ivt_rd_cmd_ready),
+    .rd_cmd_addr           (ivt_rd_cmd_addr),
+    .rd_rsp_valid          (ivt_rd_rsp_valid),
+    .rd_rsp_ready          (ivt_rd_rsp_ready),
+    .rd_rsp_err            (ivt_rd_rsp_err),
+    .rd_rsp_rdata          (ivt_rd_rsp_rdata),
+    .clk                   (clk_aon),
+    .rst_n                 (rst_n)
+  );
+
+  e203_ivt_sram u_e203_ivt_sram (
+    .rd_cmd_valid          (ivt_rd_cmd_valid),
+    .rd_cmd_ready          (ivt_rd_cmd_ready),
+    .rd_cmd_addr           (ivt_rd_cmd_addr),
+    .rd_rsp_valid          (ivt_rd_rsp_valid),
+    .rd_rsp_ready          (ivt_rd_rsp_ready),
+    .rd_rsp_err            (ivt_rd_rsp_err),
+    .rd_rsp_rdata          (ivt_rd_rsp_rdata),
+    .icb_cmd_valid         (ivt_icb_cmd_valid),
+    .icb_cmd_ready         (ivt_icb_cmd_ready),
+    .icb_cmd_addr          (ivt_icb_cmd_addr),
+    .icb_cmd_read          (ivt_icb_cmd_read),
+    .icb_cmd_wdata         (ivt_icb_cmd_wdata),
+    .icb_cmd_wmask         (ivt_icb_cmd_wmask),
+    .icb_rsp_valid         (ivt_icb_rsp_valid),
+    .icb_rsp_ready         (ivt_icb_rsp_ready),
+    .icb_rsp_err           (ivt_icb_rsp_err),
+    .icb_rsp_rdata         (ivt_icb_rsp_rdata),
+    .test_mode             (test_mode),
+    .tcm_cgstop            (tcm_cgstop),
+    .clk                   (clk_aon),
+    .rst_n                 (rst_n)
+  );
+  // FIQ MODIFICATION END
 
   e203_exu u_e203_exu(
+  // FIQ MODIFICATION BEGIN
+    .fic_irq_r             (fic_irq_r),
+    .fiq                   (fiq),
+    .fiq_id                (fiq_id),
+    .ivt_req_ready         (ivt_req_ready),
+    .ivt_rsp_valid         (ivt_rsp_valid),
+    .ivt_rsp_ready         (ivt_rsp_ready),
+    .ivt_rsp_err           (ivt_rsp_err),
+    .ivt_rsp_pc            (ivt_rsp_pc),
+  // FIQ MODIFICATION END
 
   `ifdef E203_HAS_CSR_NICE//{
     .nice_csr_valid (nice_csr_valid),
@@ -754,6 +825,18 @@ module e203_core(
 
 
   e203_biu u_e203_biu(
+  // FIQ MODIFICATION BEGIN
+    .ivt_icb_cmd_valid     (ivt_icb_cmd_valid),
+    .ivt_icb_cmd_ready     (ivt_icb_cmd_ready),
+    .ivt_icb_cmd_addr      (ivt_icb_cmd_addr),
+    .ivt_icb_cmd_read      (ivt_icb_cmd_read),
+    .ivt_icb_cmd_wdata     (ivt_icb_cmd_wdata),
+    .ivt_icb_cmd_wmask     (ivt_icb_cmd_wmask),
+    .ivt_icb_rsp_valid     (ivt_icb_rsp_valid),
+    .ivt_icb_rsp_ready     (ivt_icb_rsp_ready),
+    .ivt_icb_rsp_err       (ivt_icb_rsp_err),
+    .ivt_icb_rsp_rdata     (ivt_icb_rsp_rdata),
+  // FIQ MODIFICATION END
 
 
     .biu_active             (biu_active),

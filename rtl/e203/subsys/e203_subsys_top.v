@@ -29,6 +29,9 @@
 `include "e203_defines.v"
 
 module e203_subsys_top(
+  // FIQ MODIFICATION BEGIN
+  input  [15:0] fic_irq_a, // 16 路高电平有效的异步快速中断输入
+  // FIQ MODIFICATION END
   // This clock should comes from the crystal pad generated high speed clock (16MHz)
   input  hfextclk,
   output hfxoscen,// The signal to enable the crystal pad generated clock
@@ -312,6 +315,9 @@ module e203_subsys_top(
 
 
   e203_subsys_main  u_e203_subsys_main(
+  // FIQ MODIFICATION BEGIN
+    .fic_irq_a (fic_irq_a),
+  // FIQ MODIFICATION END
     .pc_rtvec        (pc_rtvec),
 
     .inspect_mode    (inspect_mode    ), 

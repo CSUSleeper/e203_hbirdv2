@@ -293,6 +293,10 @@ module system
     .io_pads_gpioA_o_oval(dut_io_pads_gpioA_o_oval),
     .io_pads_gpioA_o_oe  (dut_io_pads_gpioA_o_oe),
 
+    // FIQ MODIFICATION BEGIN
+    // 板级复用 GPIOB 低 16 位的输入采样，原 GPIO/PLIC 通路不变。
+    .fic_irq_a(dut_io_pads_gpioB_i_ival[15:0]),
+    // FIQ MODIFICATION END
     .io_pads_gpioB_i_ival(dut_io_pads_gpioB_i_ival),
     .io_pads_gpioB_o_oval(dut_io_pads_gpioB_o_oval),
     .io_pads_gpioB_o_oe  (dut_io_pads_gpioB_o_oe),

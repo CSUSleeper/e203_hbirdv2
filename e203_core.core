@@ -24,6 +24,11 @@ filesets:
       - rtl/e203/core/e203_dtcm_ctrl.v
       - rtl/e203/core/e203_dtcm_ram.v
       - rtl/e203/core/e203_extend_csr.v
+      # FIQ MODIFICATION BEGIN
+      - rtl/e203/core/e203_fic.v
+      - rtl/e203/core/e203_ivt_ctrl.v
+      - rtl/e203/core/e203_ivt_sram.v
+      # FIQ MODIFICATION END
       - rtl/e203/core/e203_exu_alu_bjp.v
       - rtl/e203/core/e203_exu_alu_csrctrl.v
       - rtl/e203/core/e203_exu_alu_dpath.v

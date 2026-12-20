@@ -17,6 +17,9 @@
                                                                          
                                                                          
 module e203_soc_top(
+  // FIQ MODIFICATION BEGIN
+  input  [15:0] fic_irq_a, // 16 路高电平有效的异步快速中断输入
+  // FIQ MODIFICATION END
 
     // This clock should comes from the crystal pad generated high speed clock (16MHz)
   input  hfextclk,
@@ -99,6 +102,9 @@ module e203_soc_top(
  wire sysmem_icb_cmd_ready;
 
  e203_subsys_top u_e203_subsys_top(
+  // FIQ MODIFICATION BEGIN
+    .fic_irq_a (fic_irq_a),
+  // FIQ MODIFICATION END
     .core_mhartid      (1'b0),
   
 

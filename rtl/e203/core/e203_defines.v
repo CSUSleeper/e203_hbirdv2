@@ -272,6 +272,16 @@
 /////// MAS relevant macro
 //
 `define E203_ASYNC_FF_LEVELS   2
+// FIQ MODIFICATION BEGIN
+// 16 路电平中断，表项为 32 位绝对地址。公共版本禁止快速中断嵌套。
+`define E203_FIC_IRQ_NUM    16
+`define E203_FIC_ID_WIDTH   4
+`define E203_IVT_BASE       `E203_CFG_IVT_BASE
+`define E203_FIQ_CSR_IER    12'h7C0
+`define E203_FIQ_CSR_REQ    12'h7C1
+`define E203_FIQ_CSR_CUR    12'h7C2
+`define E203_FIQ_CSR_ERR    12'h7C3
+// FIQ MODIFICATION END
 //`ifdef E203_CFG_OITF_DEPTH_IS_1
 //  `define E203_OITF_DEPTH     1
 //  `define E203_OITF_DEPTH_IS_1

@@ -31,6 +31,10 @@ module e203_irq_sync #(
 ) (
   input  clk,    
   input  rst_n,   
+  // FIQ MODIFICATION BEGIN
+  input  [15:0] fic_irq_a, // 每一位是一个独立的异步电平，不作为多位数据采样
+  output [15:0] fic_irq_r, // 同步到 clk_aon 后送 FIC
+  // FIQ MODIFICATION END
 
   input  ext_irq_a,
   input  sft_irq_a,
@@ -42,6 +46,12 @@ module e203_irq_sync #(
   output tmr_irq_r,
   output dbg_irq_r 
 );
+  // FIQ MODIFICATION BEGIN
+  // 与普通 IRQ 一样复用两级同步器。快速中断引脚始终按异步输入处理。
+  sirv_gnrl_sync #(.DP(`E203_ASYNC_FF_LEVELS), .DW(16)) u_fic_irq_sync (
+    .din_a (fic_irq_a), .dout (fic_irq_r), .clk (clk), .rst_n (rst_n)
+  );
+  // FIQ MODIFICATION END
 generate 
   if(MASTER == 1) begin:master_gen
       `ifndef E203_HAS_LOCKSTEP//{

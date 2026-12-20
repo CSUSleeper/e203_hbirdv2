@@ -27,6 +27,16 @@
 `include "e203_defines.v"
 
 module e203_exu(
+  // FIQ MODIFICATION BEGIN
+  input  [15:0] fic_irq_r,       // 已在 CPU 内独立同步的快速中断源
+  output        fiq,             // FIC 发往 IVT_CTRL 的查表请求
+  output [3:0]  fiq_id,          // 与查表请求一起锁存的编号
+  input         ivt_req_ready,   // 专用读命令可被接收
+  input         ivt_rsp_valid,   // 向量查询响应
+  output        ivt_rsp_ready,   // 接纳或撤销后消费响应
+  input         ivt_rsp_err,     // 向量无效
+  input  [31:0] ivt_rsp_pc,      // 中断服务程序入口
+  // FIQ MODIFICATION END
   output commit_mret,
   output commit_trap,
   output exu_active,
@@ -343,8 +353,15 @@ module e203_exu(
   wire wfi_halt_exu_ack;
 
   wire amo_wait;
+  // FIQ MODIFICATION BEGIN
+  wire fiq_active;
+  wire [3:0] fiq_current_id;
+  // FIQ MODIFICATION END
 
   e203_exu_disp u_e203_exu_disp(
+  // FIQ MODIFICATION BEGIN
+    .fiq_active            (fiq_active),
+  // FIQ MODIFICATION END
     .wfi_halt_exu_req    (wfi_halt_exu_req),
     .wfi_halt_exu_ack    (wfi_halt_exu_ack),
     .oitf_empty          (oitf_empty),
@@ -763,10 +780,61 @@ module e203_exu(
   wire mtie_r;
   wire msie_r;
   wire meie_r;
+  // FIQ MODIFICATION BEGIN
+  wire csr_ier_we;
+  wire [15:0] csr_ier_wdata, fic_ier, fic_int_req, fic_vec_fault;
+  wire core_fiq_allow, core_fiq_nest_en, core_fiq_block, core_fiq_kill;
+  wire fiq_pending, fiq_wakeup, fiq_entry_valid, fic_busy;
+  // 预留给后续现场切换控制。请求与实际返回分开，普通重定向不产生这些事件。
+  wire fiq_enter, fiq_return_req, fiq_return;
+  e203_fic u_e203_fic (
+    .clk                   (clk_aon),
+    .rst_n                 (rst_n),
+    .fic_irq_r             (fic_irq_r),
+    .csr_ier_we            (csr_ier_we),
+    .csr_ier_wdata         (csr_ier_wdata),
+    .fic_ier               (fic_ier),
+    .fic_int_req           (fic_int_req),
+    .fic_vec_fault         (fic_vec_fault),
+    .fiq_active            (fiq_active),
+    .fiq_current_id        (fiq_current_id),
+    .core_fiq_allow        (core_fiq_allow),
+    .core_fiq_nest_en      (core_fiq_nest_en),
+    .core_fiq_block        (core_fiq_block),
+    .core_fiq_kill         (core_fiq_kill),
+    .core_fiq_take         (fiq_enter),
+    .core_fiq_done         (fiq_return),
+    .fiq_wakeup            (fiq_wakeup),
+    .fiq_pending           (fiq_pending),
+    .fiq_entry_valid       (fiq_entry_valid),
+    .fic_busy              (fic_busy),
+    .fiq                   (fiq),
+    .fiq_id                (fiq_id),
+    .ivt_req_ready         (ivt_req_ready),
+    .ivt_rsp_valid         (ivt_rsp_valid),
+    .ivt_rsp_err           (ivt_rsp_err),
+    .ivt_rsp_ready         (ivt_rsp_ready)
+  );
+  // FIQ MODIFICATION END
 
 
 
   e203_exu_commit u_e203_exu_commit(
+  // FIQ MODIFICATION BEGIN
+    .fiq_entry_valid       (fiq_entry_valid),
+    .fiq_wakeup            (fiq_wakeup),
+    .fiq_pending           (fiq_pending),
+    .fiq_active            (fiq_active),
+    .fiq_id                (fiq_id),
+    .ivt_rsp_pc            (ivt_rsp_pc),
+    .fiq_enter             (fiq_enter),
+    .core_fiq_allow        (core_fiq_allow),
+    .core_fiq_nest_en      (core_fiq_nest_en),
+    .core_fiq_block        (core_fiq_block),
+    .core_fiq_kill         (core_fiq_kill),
+    .fiq_return_req        (fiq_return_req),
+    .fiq_return            (fiq_return),
+  // FIQ MODIFICATION END
     .commit_mret         (commit_mret),
     .commit_trap         (commit_trap),
     .core_wfi            (core_wfi        ),
@@ -887,6 +955,15 @@ module e203_exu(
 
 
   e203_exu_csr u_e203_exu_csr(
+  // FIQ MODIFICATION BEGIN
+    .csr_ier_we            (csr_ier_we),
+    .csr_ier_wdata         (csr_ier_wdata),
+    .fic_ier               (fic_ier),
+    .fic_int_req           (fic_int_req),
+    .fic_vec_fault         (fic_vec_fault),
+    .fiq_active            (fiq_active),
+    .fiq_current_id        (fiq_current_id),
+  // FIQ MODIFICATION END
     .csr_access_ilgl     (csr_access_ilgl),
   `ifdef E203_HAS_NICE//{
     .nice_xs_off         (nice_xs_off),
@@ -953,7 +1030,10 @@ module e203_exu(
     .rst_n         (rst_n        ) 
   );
 
-  assign exu_active = (~oitf_empty) | i_valid | excp_active;
+  // FIQ MODIFICATION BEGIN
+  // 查表期间保持提交时钟。WFI 首次唤醒仍由 excp_active 负责。
+  assign exu_active = (~oitf_empty) | i_valid | excp_active | fic_busy;
+  // FIQ MODIFICATION END
 
 
 endmodule                                      

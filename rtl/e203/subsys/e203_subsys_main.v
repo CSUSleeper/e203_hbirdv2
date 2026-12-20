@@ -30,6 +30,9 @@
 
 
 module e203_subsys_main(
+  // FIQ MODIFICATION BEGIN
+  input  [15:0] fic_irq_a, // 16 路高电平有效的异步快速中断输入
+  // FIQ MODIFICATION END
   output core_csr_clk,
 
   output hfxoscen,// The signal to enable the crystal pad generated clock
@@ -467,6 +470,9 @@ module e203_subsys_main(
 
 
   e203_cpu_top u_e203_cpu_top(
+  // FIQ MODIFICATION BEGIN
+    .fic_irq_a (fic_irq_a),
+  // FIQ MODIFICATION END
 
   .inspect_pc               (inspect_pc), 
   .inspect_dbg_irq          (inspect_dbg_irq      ),

@@ -27,6 +27,15 @@
 
 
 module e203_exu_excp(
+  // FIQ MODIFICATION BEGIN
+  input         fiq_entry_valid, // 已查表且仍有资格的 FIQ
+  input         fiq_wakeup,      // 不依赖全局 MIE 的 WFI 唤醒源
+  input         fiq_pending,     // 等待查询的 FIQ 优先于普通 IRQ
+  input         fiq_active,      // 已接纳的 FIQ 尚未返回
+  input  [3:0]  fiq_id,          // 本次锁存的向量编号
+  input  [31:0] ivt_rsp_pc,      // 绝对入口地址
+  output        fiq_enter,       // FIQ 获胜且冲刷握手完成
+  // FIQ MODIFICATION END
   output  commit_trap,
   output  core_wfi,
   output  wfi_halt_ifu_req,
@@ -257,12 +266,19 @@ module e203_exu_excp(
   wire excp_taken_ena      = all_excp_flush_req  & excpirq_taken_ena;
   wire irq_taken_ena       = irq_flush_req       & excpirq_taken_ena;
   wire dbg_entry_taken_ena = dbg_entry_flush_req & excpirq_taken_ena;
+  // FIQ MODIFICATION BEGIN
 
-  assign excpirq_flush_add_op1 = dbg_entry_flush_req ? `E203_PC_SIZE'h800 : (all_excp_flush_req & dbg_mode) ? `E203_PC_SIZE'h808 : csr_mtvec_r;
-  assign excpirq_flush_add_op2 = dbg_entry_flush_req ? `E203_PC_SIZE'h0   : (all_excp_flush_req & dbg_mode) ? `E203_PC_SIZE'h0   : `E203_PC_SIZE'b0; 
-  `ifdef E203_TIMING_BOOST//}
-  assign excpirq_flush_pc = dbg_entry_flush_req ? `E203_PC_SIZE'h800 : (all_excp_flush_req & dbg_mode) ? `E203_PC_SIZE'h808 : csr_mtvec_r;
-  `endif//}
+  // 只给获仲裁的 FIQ 换入口。复用普通中断的 EPC、状态写使能和 IFU 握手。
+  wire fiq_flush_req = irq_flush_req & fiq_entry_valid;
+  assign fiq_enter = irq_taken_ena & fiq_entry_valid;
+  assign excpirq_flush_add_op1 = dbg_entry_flush_req ? `E203_PC_SIZE'h800 :
+                                 (all_excp_flush_req & dbg_mode) ? `E203_PC_SIZE'h808 :
+                                 fiq_flush_req ? ivt_rsp_pc : csr_mtvec_r;
+  assign excpirq_flush_add_op2 = `E203_PC_SIZE'b0;
+  `ifdef E203_TIMING_BOOST
+  assign excpirq_flush_pc = excpirq_flush_add_op1;
+  `endif
+  // FIQ MODIFICATION END
 
   ////////////////////////////////////////////////////////////////////////////
   ////////////////////////////////////////////////////////////////////////////
@@ -372,8 +388,14 @@ module e203_exu_excp(
                                   | (sft_irq_r & msie_r) 
                                   | (tmr_irq_r & mtie_r)
                                   );
-  assign irq_req     = (~irq_mask) & irq_req_raw;
-  assign wfi_irq_req = (~wfi_irq_mask) & irq_req_raw;
+  // FIQ MODIFICATION BEGIN
+  // 长指令异常、调试入口的优先级仍由 irq_flush_req 保证。查表时暂缓
+  // 普通 IRQ，但只有有效向量才发出真正的异步冲刷，以免阻塞访存和异常。
+  assign irq_req = ~irq_mask & (fiq_entry_valid |
+                               (irq_req_raw & ~fiq_pending & ~fiq_active));
+  // WFI 可由局部使能的请求唤醒；真正进入还必须满足 MIE 等条件。
+  assign wfi_irq_req = ~wfi_irq_mask & (irq_req_raw | fiq_wakeup);
+  // FIQ MODIFICATION END
 
   assign irq_req_active = wfi_flag_r ? wfi_irq_req : irq_req; 
 
@@ -520,7 +542,10 @@ module e203_exu_excp(
   //   excpetion is async-imprecise exceptions
   assign cmt_epc = longp_excp_i_valid ? longp_excp_i_pc : alu_excp_i_pc;
 
-  assign cmt_cause = excp_taken_ena ? excp_cause : irq_cause;
+  // FIQ MODIFICATION BEGIN
+  assign cmt_cause = excp_taken_ena ? excp_cause :
+                     fiq_enter ? {1'b1, 26'b0, 1'b1, fiq_id} : irq_cause;
+  // FIQ MODIFICATION END
 
      // Any trap include exception and irq (exclude dbg_irq) will update mstatus register
             // In the debug mode, epc/cause/status/badaddr will not update badaddr
