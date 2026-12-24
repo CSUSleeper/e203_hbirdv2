@@ -30,6 +30,10 @@
 module e203_cpu #(
     parameter MASTER = 1
 )(
+  // HYBRID MODIFICATION BEGIN
+  input  [15:0] periph_irq, // SoC 同域外设，WDG/RTC 已在子系统同步
+  output [15:0] fiq_sel,    // 每位选择一个外设进 FIC，同时屏蔽对应 PLIC 输入
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input  [15:0] fic_irq_a, // 16 路高电平有效的异步快速中断输入
   // FIQ MODIFICATION END
@@ -529,7 +533,35 @@ module e203_cpu #(
 
 
 
+  // HYBRID MODIFICATION BEGIN
+  // 后台现场传输专用 ICB，命令与响应分开握手，使用 DTCM 局部地址。
+  wire   hs2dtcm_icb_cmd_valid;
+  wire   hs2dtcm_icb_cmd_ready;
+  wire   [`E203_DTCM_ADDR_WIDTH-1:0] hs2dtcm_icb_cmd_addr;
+  wire   hs2dtcm_icb_cmd_read;
+  wire   [31:0] hs2dtcm_icb_cmd_wdata;
+  wire   [3:0] hs2dtcm_icb_cmd_wmask;
+  wire   hs2dtcm_icb_rsp_valid;
+  wire   hs2dtcm_icb_rsp_ready;
+  wire   hs2dtcm_icb_rsp_err;
+  wire   [31:0] hs2dtcm_icb_rsp_rdata;
+  // HYBRID MODIFICATION END
   e203_core u_e203_core(
+  // HYBRID MODIFICATION BEGIN
+    .periph_irq (periph_irq),
+    .fiq_sel    (fiq_sel),
+  // 后台现场传输专用 ICB，命令与响应分开握手，使用 DTCM 局部地址。
+    .hs2dtcm_icb_cmd_valid   (hs2dtcm_icb_cmd_valid),
+    .hs2dtcm_icb_cmd_ready   (hs2dtcm_icb_cmd_ready),
+    .hs2dtcm_icb_cmd_addr    (hs2dtcm_icb_cmd_addr),
+    .hs2dtcm_icb_cmd_read    (hs2dtcm_icb_cmd_read),
+    .hs2dtcm_icb_cmd_wdata   (hs2dtcm_icb_cmd_wdata),
+    .hs2dtcm_icb_cmd_wmask   (hs2dtcm_icb_cmd_wmask),
+    .hs2dtcm_icb_rsp_valid   (hs2dtcm_icb_rsp_valid),
+    .hs2dtcm_icb_rsp_ready   (hs2dtcm_icb_rsp_ready),
+    .hs2dtcm_icb_rsp_err     (hs2dtcm_icb_rsp_err),
+    .hs2dtcm_icb_rsp_rdata   (hs2dtcm_icb_rsp_rdata),
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fic_irq_r (fic_irq_r),
   // FIQ MODIFICATION END
@@ -853,6 +885,19 @@ module e203_cpu #(
 
   `ifdef E203_HAS_DTCM //{
   e203_dtcm_ctrl u_e203_dtcm_ctrl(
+  // HYBRID MODIFICATION BEGIN
+  // 后台现场传输专用 ICB，命令与响应分开握手，使用 DTCM 局部地址。
+    .hs2dtcm_icb_cmd_valid   (hs2dtcm_icb_cmd_valid),
+    .hs2dtcm_icb_cmd_ready   (hs2dtcm_icb_cmd_ready),
+    .hs2dtcm_icb_cmd_addr    (hs2dtcm_icb_cmd_addr),
+    .hs2dtcm_icb_cmd_read    (hs2dtcm_icb_cmd_read),
+    .hs2dtcm_icb_cmd_wdata   (hs2dtcm_icb_cmd_wdata),
+    .hs2dtcm_icb_cmd_wmask   (hs2dtcm_icb_cmd_wmask),
+    .hs2dtcm_icb_rsp_valid   (hs2dtcm_icb_rsp_valid),
+    .hs2dtcm_icb_rsp_ready   (hs2dtcm_icb_rsp_ready),
+    .hs2dtcm_icb_rsp_err     (hs2dtcm_icb_rsp_err),
+    .hs2dtcm_icb_rsp_rdata   (hs2dtcm_icb_rsp_rdata),
+  // HYBRID MODIFICATION END
     .tcm_cgstop   (tcm_cgstop),
 
     .dtcm_active  (dtcm_active),

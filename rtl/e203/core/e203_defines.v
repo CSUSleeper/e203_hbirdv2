@@ -282,6 +282,15 @@
 `define E203_FIQ_CSR_CUR    12'h7C2
 `define E203_FIQ_CSR_ERR    12'h7C3
 // FIQ MODIFICATION END
+// HYBRID MODIFICATION BEGIN
+// 与前两版沿用相同的指针、外设路由地址和 DTCM 保留区。
+`define E203_HS_CSR_INSP     12'h7C4
+`define E203_FIQ_CSR_SEL     12'h7C5
+`define E203_HS_MAX_DEPTH    3'd4
+`define E203_HS_REG_COUNT    6'd31
+`define E203_HS_TOP          (`E203_DTCM_ADDR_BASE + (32'd1 << `E203_DTCM_ADDR_WIDTH) - 32'd4096)
+`define E203_HS_LIMIT        (`E203_HS_TOP - 32'd1024)
+// HYBRID MODIFICATION END
 //`ifdef E203_CFG_OITF_DEPTH_IS_1
 //  `define E203_OITF_DEPTH     1
 //  `define E203_OITF_DEPTH_IS_1

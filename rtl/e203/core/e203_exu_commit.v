@@ -29,6 +29,12 @@
 `include "e203_defines.v"
 
 module e203_exu_commit(
+  // HYBRID MODIFICATION BEGIN
+  input hs_can_push,     // 上一次传输结束且未超深、未越界
+  input hs_return_ready, // 直接父级仍在后台组或出栈已结束
+  input hs_pop_busy,     // 出栈及等待 mret 提交
+  input hs_fault,        // 不可恢复的现场传输错误
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input         fiq_entry_valid, // 已查表且仍有资格的 FIQ
   input         fiq_wakeup,      // 不依赖全局 MIE 的 WFI 唤醒源
@@ -177,7 +183,13 @@ module e203_exu_commit(
 
   wire nonalu_excpirq_flush_req_raw;
 
+  // HYBRID MODIFICATION BEGIN
+  wire hs_hold_mret;
+  // HYBRID MODIFICATION END
   e203_exu_branchslv u_e203_exu_branchslv(
+  // HYBRID MODIFICATION BEGIN
+    .hs_hold_mret            (hs_hold_mret),
+  // HYBRID MODIFICATION END
     .cmt_i_ready             (alu_brchmis_cmt_i_ready    ),
     .cmt_i_valid             (alu_cmt_i_valid   ),  
     .cmt_i_rv32              (alu_cmt_i_rv32    ),  
@@ -234,11 +246,14 @@ module e203_exu_commit(
   sirv_gnrl_dfflr #(8) depth_dfflr (depth_ena, depth_nxt, normal_depth_r, clk, rst_n);
 
   assign core_fiq_allow = status_mie_r & ~dbg_mode & ~dbg_step_r & ~in_normal_trap;
-  // 本版没有父级硬件现场，禁止开启嵌套。优先级比较及父级号恢复保留在 FIC。
-  localparam FIQ_NEST_SUPPORTED = 1'b0;
-  assign core_fiq_nest_en = FIQ_NEST_SUPPORTED & fiq_active & core_fiq_allow;
-  // 查询可以与 OITF 排空重叠，最终接纳必须通过 excp 中的 oitf_empty 检查。
-  assign core_fiq_block = amo_wait | dbg_irq_r | dbg_halt_r;
+  // HYBRID MODIFICATION BEGIN
+  // 由 ISR 显式重开 MIE。只有父级已安全保存且下一帧有空间才允许嵌套。
+  // 查询可以和 OITF 排空重叠，最终仍由 EXCP 检查精确中断边界。
+  assign core_fiq_nest_en = fiq_active & core_fiq_allow & hs_can_push;
+  assign core_fiq_block = amo_wait | dbg_irq_r | dbg_halt_r | ~hs_can_push;
+  // 仅门控分支单元的返回握手。fiq_return_req 不依赖 ready，先启动出栈。
+  assign hs_hold_mret = fiq_active & ~in_normal_trap & ~dbg_mode & ~hs_return_ready;
+  // HYBRID MODIFICATION END
   assign core_fiq_kill = (commit_trap & ~fiq_enter) | cmt_dret_ena | cmt_mret_ena;
 
   // 只认可当前 FIQ 的 mret，不以通用的 flush 或分支重定向代替返回。
@@ -250,6 +265,9 @@ module e203_exu_commit(
 
 
   e203_exu_excp u_e203_exu_excp(
+  // HYBRID MODIFICATION BEGIN
+    .hs_restore_lock       (hs_pop_busy | hs_fault),
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fiq_entry_valid       (fiq_entry_valid),
     .fiq_wakeup            (fiq_wakeup),

@@ -28,6 +28,21 @@
 `include "e203_defines.v"
 
 module e203_core(
+  // HYBRID MODIFICATION BEGIN
+  input  [15:0] periph_irq, // SoC 同域外设，WDG/RTC 已在子系统同步
+  output [15:0] fiq_sel,    // 每位选择一个外设进 FIC，同时屏蔽对应 PLIC 输入
+  // 后台现场传输专用 ICB，命令与响应分开握手，使用 DTCM 局部地址。
+  output hs2dtcm_icb_cmd_valid,
+  input  hs2dtcm_icb_cmd_ready,
+  output [`E203_DTCM_ADDR_WIDTH-1:0] hs2dtcm_icb_cmd_addr,
+  output hs2dtcm_icb_cmd_read,
+  output [31:0] hs2dtcm_icb_cmd_wdata,
+  output [3:0] hs2dtcm_icb_cmd_wmask,
+  input  hs2dtcm_icb_rsp_valid,
+  output hs2dtcm_icb_rsp_ready,
+  input  hs2dtcm_icb_rsp_err,
+  input  [31:0] hs2dtcm_icb_rsp_rdata,
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input [`E203_FIC_IRQ_NUM-1:0] fic_irq_r, // 外部独立同步器的输出
   // FIQ MODIFICATION END
@@ -545,6 +560,21 @@ module e203_core(
   // FIQ MODIFICATION END
 
   e203_exu u_e203_exu(
+  // HYBRID MODIFICATION BEGIN
+    .periph_irq (periph_irq),
+    .fiq_sel    (fiq_sel),
+  // 后台现场传输专用 ICB，命令与响应分开握手，使用 DTCM 局部地址。
+    .hs2dtcm_icb_cmd_valid   (hs2dtcm_icb_cmd_valid),
+    .hs2dtcm_icb_cmd_ready   (hs2dtcm_icb_cmd_ready),
+    .hs2dtcm_icb_cmd_addr    (hs2dtcm_icb_cmd_addr),
+    .hs2dtcm_icb_cmd_read    (hs2dtcm_icb_cmd_read),
+    .hs2dtcm_icb_cmd_wdata   (hs2dtcm_icb_cmd_wdata),
+    .hs2dtcm_icb_cmd_wmask   (hs2dtcm_icb_cmd_wmask),
+    .hs2dtcm_icb_rsp_valid   (hs2dtcm_icb_rsp_valid),
+    .hs2dtcm_icb_rsp_ready   (hs2dtcm_icb_rsp_ready),
+    .hs2dtcm_icb_rsp_err     (hs2dtcm_icb_rsp_err),
+    .hs2dtcm_icb_rsp_rdata   (hs2dtcm_icb_rsp_rdata),
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fic_irq_r             (fic_irq_r),
     .fiq                   (fiq),

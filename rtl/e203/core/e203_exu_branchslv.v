@@ -47,6 +47,9 @@ module e203_exu_branchslv(
 
 
   input  nonalu_excpirq_flush_req_raw,
+  // HYBRID MODIFICATION BEGIN
+  input  hs_hold_mret, // FIQ 现场尚未准备好时，阻止 mret 发出冲刷或消费应答
+  // HYBRID MODIFICATION END
   input  brchmis_flush_ack,
   output brchmis_flush_req,
   output [`E203_PC_SIZE-1:0] brchmis_flush_add_op1,  
@@ -66,8 +69,12 @@ module e203_exu_branchslv(
   wire brchmis_flush_ack_pre;
   wire brchmis_flush_req_pre;
 
-  assign brchmis_flush_req = brchmis_flush_req_pre & (~nonalu_excpirq_flush_req_raw);
-  assign brchmis_flush_ack_pre = brchmis_flush_ack & (~nonalu_excpirq_flush_req_raw);
+  // HYBRID MODIFICATION BEGIN
+  // 只拦截快速返回，保持提交级 valid。普通分支、异常返回等行为不变。
+  wire branch_block = nonalu_excpirq_flush_req_raw | (cmt_i_mret & hs_hold_mret);
+  assign brchmis_flush_req = brchmis_flush_req_pre & ~branch_block;
+  assign brchmis_flush_ack_pre = brchmis_flush_ack & ~branch_block;
+  // HYBRID MODIFICATION END
   // In Two stage impelmentation, several branch instructions are handled as below:
   //   * It is predicted at IFU, and target is handled in IFU. But 
   //             we need to check if it is predicted correctly or not. If not,

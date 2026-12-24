@@ -27,6 +27,21 @@
 `include "e203_defines.v"
 
 module e203_exu(
+  // HYBRID MODIFICATION BEGIN
+  input  [15:0] periph_irq, // SoC 同域外设，WDG/RTC 已在子系统同步
+  output [15:0] fiq_sel,    // 每位选择一个外设进 FIC，同时屏蔽对应 PLIC 输入
+  // 后台现场传输专用 ICB，命令与响应分开握手，使用 DTCM 局部地址。
+  output hs2dtcm_icb_cmd_valid,
+  input  hs2dtcm_icb_cmd_ready,
+  output [`E203_DTCM_ADDR_WIDTH-1:0] hs2dtcm_icb_cmd_addr,
+  output hs2dtcm_icb_cmd_read,
+  output [31:0] hs2dtcm_icb_cmd_wdata,
+  output [3:0] hs2dtcm_icb_cmd_wmask,
+  input  hs2dtcm_icb_rsp_valid,
+  output hs2dtcm_icb_rsp_ready,
+  input  hs2dtcm_icb_rsp_err,
+  input  [31:0] hs2dtcm_icb_rsp_rdata,
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input  [15:0] fic_irq_r,       // 已在 CPU 内独立同步的快速中断源
   output        fiq,             // FIC 发往 IVT_CTRL 的查表请求
@@ -218,23 +233,50 @@ module e203_exu(
   wire [`E203_RFIDX_WIDTH-1:0] rf_wbck_rdidx;
 
 
+  // HYBRID MODIFICATION BEGIN
+  // 两组都复用原有 2R1W RegFile。前台组的 rs1 和 x1 同时供 IFU 预测，
+  // 后台只借用空闲组的 rs2 读端口和写端口，不干扰 ISR 的双源操作。
+  wire bank_sel, hs_busy, hs_fault, hs_can_push, hs_has_parent, hs_return_ready;
+  wire hs_push_busy, hs_pop_busy, hs_push_done, hs_pop_done;
+  wire [4:0] hs_rf_idx;
+  wire hs_rf_we;
+  wire [31:0] hs_rf_wdata;
+  wire [31:0] rf0_rs1, rf0_rs2, rf0_x1, rf1_rs1, rf1_rs2, rf1_x1;
+  wire [31:0] hs_rf_rdata = bank_sel ? rf0_rs2 : rf1_rs2;
+  assign rf_rs1 = bank_sel ? rf1_rs1 : rf0_rs1;
+  assign rf_rs2 = bank_sel ? rf1_rs2 : rf0_rs2;
+  assign rf2ifu_x1 = bank_sel ? rf1_x1 : rf0_x1;
+
+  // FIQ 进入和 mret 均需先排空 OITF。出栈期间前台停在 mret，
+  // 恢复写回只指向后台，不会在换组前暴露半恢复的 JALR 基址。
   e203_exu_regfile u_e203_exu_regfile(
-    .read_src1_idx (i_rs1idx ),
-    .read_src2_idx (i_rs2idx ),
-    .read_src1_dat (rf_rs1),
-    .read_src2_dat (rf_rs2),
-    
-    .x1_r          (rf2ifu_x1),
-                    
-    .wbck_dest_wen (rf_wbck_ena),
-    .wbck_dest_idx (rf_wbck_rdidx),
-    .wbck_dest_dat (rf_wbck_wdat),
-                                 
+    .read_src1_idx (i_rs1idx),
+    .read_src2_idx (bank_sel ? hs_rf_idx : i_rs2idx),
+    .read_src1_dat (rf0_rs1),
+    .read_src2_dat (rf0_rs2),
+    .x1_r          (rf0_x1),
+    .wbck_dest_wen (bank_sel ? hs_rf_we : rf_wbck_ena),
+    .wbck_dest_idx (bank_sel ? hs_rf_idx : rf_wbck_rdidx),
+    .wbck_dest_dat (bank_sel ? hs_rf_wdata : rf_wbck_wdat),
     .test_mode     (test_mode),
-    .clk           (clk          ),
-    .rst_n         (rst_n        ) 
+    .clk           (clk),
+    .rst_n         (rst_n)
   );
 
+  e203_exu_regfile u_e203_exu_regfile_shadow(
+    .read_src1_idx (i_rs1idx),
+    .read_src2_idx (bank_sel ? i_rs2idx : hs_rf_idx),
+    .read_src1_dat (rf1_rs1),
+    .read_src2_dat (rf1_rs2),
+    .x1_r          (rf1_x1),
+    .wbck_dest_wen (bank_sel ? rf_wbck_ena : hs_rf_we),
+    .wbck_dest_idx (bank_sel ? rf_wbck_rdidx : hs_rf_idx),
+    .wbck_dest_dat (bank_sel ? rf_wbck_wdat : hs_rf_wdata),
+    .test_mode     (test_mode),
+    .clk           (clk),
+    .rst_n         (rst_n)
+  );
+  // HYBRID MODIFICATION END
   wire dec_rs1en;
   wire dec_rs2en;
 
@@ -359,6 +401,9 @@ module e203_exu(
   // FIQ MODIFICATION END
 
   e203_exu_disp u_e203_exu_disp(
+  // HYBRID MODIFICATION BEGIN
+    .hs_fault (hs_fault),
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fiq_active            (fiq_active),
   // FIQ MODIFICATION END
@@ -785,12 +830,70 @@ module e203_exu(
   wire [15:0] csr_ier_wdata, fic_ier, fic_int_req, fic_vec_fault;
   wire core_fiq_allow, core_fiq_nest_en, core_fiq_block, core_fiq_kill;
   wire fiq_pending, fiq_wakeup, fiq_entry_valid, fic_busy;
-  // 预留给后续现场切换控制。请求与实际返回分开，普通重定向不产生这些事件。
+  // HYBRID MODIFICATION BEGIN
   wire fiq_enter, fiq_return_req, fiq_return;
+  wire [31:0] csr_insp, hs_insp_wdata, hs_csr_rdata;
+  wire hs_insp_we, hs_csr_we;
+  wire [1:0] hs_csr_idx;
+  e203_hs_ctrl u_e203_hs_ctrl (
+  // 后台现场传输专用 ICB，命令与响应分开握手，使用 DTCM 局部地址。
+    .hs2dtcm_icb_cmd_valid   (hs2dtcm_icb_cmd_valid),
+    .hs2dtcm_icb_cmd_ready   (hs2dtcm_icb_cmd_ready),
+    .hs2dtcm_icb_cmd_addr    (hs2dtcm_icb_cmd_addr),
+    .hs2dtcm_icb_cmd_read    (hs2dtcm_icb_cmd_read),
+    .hs2dtcm_icb_cmd_wdata   (hs2dtcm_icb_cmd_wdata),
+    .hs2dtcm_icb_cmd_wmask   (hs2dtcm_icb_cmd_wmask),
+    .hs2dtcm_icb_rsp_valid   (hs2dtcm_icb_rsp_valid),
+    .hs2dtcm_icb_rsp_ready   (hs2dtcm_icb_rsp_ready),
+    .hs2dtcm_icb_rsp_err     (hs2dtcm_icb_rsp_err),
+    .hs2dtcm_icb_rsp_rdata   (hs2dtcm_icb_rsp_rdata),
+    .fiq_enter               (fiq_enter),
+    .fiq_return_req          (fiq_return_req),
+    .fiq_return              (fiq_return),
+    .bank_sel                (bank_sel),
+    .hs_can_push             (hs_can_push),
+    .hs_has_parent           (hs_has_parent),
+    .hs_return_ready         (hs_return_ready),
+    .hs_busy                 (hs_busy),
+    .hs_push_busy            (hs_push_busy),
+    .hs_pop_busy             (hs_pop_busy),
+    .hs_push_done            (hs_push_done),
+    .hs_pop_done             (hs_pop_done),
+    .hs_fault                (hs_fault),
+    .csr_insp                (csr_insp),
+    .hs_insp_we              (hs_insp_we),
+    .hs_insp_wdata           (hs_insp_wdata),
+    .hs_rf_idx               (hs_rf_idx),
+    .hs_rf_rdata             (hs_rf_rdata),
+    .hs_rf_we                (hs_rf_we),
+    .hs_rf_wdata             (hs_rf_wdata),
+    .hs_csr_idx              (hs_csr_idx),
+    .hs_csr_rdata            (hs_csr_rdata),
+    .hs_csr_we               (hs_csr_we),
+    .clk                     (clk),
+    .rst_n                   (rst_n)
+  );
+
+  // FIQ_SEL=0 时保留外部独立同步输入，=1 时选同编号片上外设。
+  // PWM 是脉冲源，使用常开时钟保持已使能脉冲，接纳或关闭 IER 时清除。
+  wire [3:0] pwm_pending_r;
+  wire [15:0] fiq_take_mask = fiq_enter ? (16'h1 << fiq_id) : 16'b0;
+  wire [3:0] pwm_ier = csr_ier_we ? csr_ier_wdata[11:8] : fic_ier[11:8];
+  wire [3:0] pwm_pending_nxt = (pwm_pending_r | periph_irq[11:8])
+                            & fiq_sel[11:8] & pwm_ier & ~fiq_take_mask[11:8];
+  sirv_gnrl_dffr #(4) pwm_pending_dffr (pwm_pending_nxt, pwm_pending_r, clk_aon, rst_n);
+  wire [15:0] fic_irq_mux = (fic_irq_r & ~fiq_sel) | (periph_irq & fiq_sel)
+                          | {4'b0, pwm_pending_r, 8'b0};
+  // 高电平、残留请求或服务中不切换通路，避免同一个事件送到两端。
+  wire [15:0] fiq_sel_lock = periph_irq | fic_irq_r | fic_int_req | fic_irq_mux
+                           | {16{fic_busy | fiq_active}};
+  // HYBRID MODIFICATION END
   e203_fic u_e203_fic (
     .clk                   (clk_aon),
     .rst_n                 (rst_n),
-    .fic_irq_r             (fic_irq_r),
+  // HYBRID MODIFICATION BEGIN
+    .fic_irq_r             (fic_irq_mux),
+  // HYBRID MODIFICATION END
     .csr_ier_we            (csr_ier_we),
     .csr_ier_wdata         (csr_ier_wdata),
     .fic_ier               (fic_ier),
@@ -820,6 +923,12 @@ module e203_exu(
 
 
   e203_exu_commit u_e203_exu_commit(
+  // HYBRID MODIFICATION BEGIN
+    .hs_can_push           (hs_can_push),
+    .hs_return_ready       (hs_return_ready),
+    .hs_pop_busy           (hs_pop_busy),
+    .hs_fault              (hs_fault),
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fiq_entry_valid       (fiq_entry_valid),
     .fiq_wakeup            (fiq_wakeup),
@@ -955,6 +1064,19 @@ module e203_exu(
 
 
   e203_exu_csr u_e203_exu_csr(
+  // HYBRID MODIFICATION BEGIN
+    .fiq_sel               (fiq_sel),
+    .fiq_sel_lock          (fiq_sel_lock),
+    .csr_insp              (csr_insp),
+    .hs_insp_we            (hs_insp_we),
+    .hs_insp_wdata         (hs_insp_wdata),
+    .hs_csr_save           (fiq_enter & fiq_active),
+    .hs_csr_restore        (fiq_return & hs_has_parent),
+    .hs_csr_idx            (hs_csr_idx),
+    .hs_csr_we             (hs_csr_we),
+    .hs_csr_wdata          (hs2dtcm_icb_rsp_rdata),
+    .hs_csr_rdata          (hs_csr_rdata),
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .csr_ier_we            (csr_ier_we),
     .csr_ier_wdata         (csr_ier_wdata),
@@ -1032,7 +1154,9 @@ module e203_exu(
 
   // FIQ MODIFICATION BEGIN
   // 查表期间保持提交时钟。WFI 首次唤醒仍由 excp_active 负责。
-  assign exu_active = (~oitf_empty) | i_valid | excp_active | fic_busy;
+  // HYBRID MODIFICATION BEGIN
+  assign exu_active = (~oitf_empty) | i_valid | excp_active | fic_busy | hs_busy;
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION END
 
 

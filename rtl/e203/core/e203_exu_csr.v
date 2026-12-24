@@ -27,6 +27,19 @@
 `include "e203_defines.v"
 
 module e203_exu_csr(
+  // HYBRID MODIFICATION BEGIN
+  output [15:0] fiq_sel,       // 片上外设路由，复位全部进入 PLIC
+  input  [15:0] fiq_sel_lock,  // 拒绝切换仍有请求的通路
+  output [31:0] csr_insp,      // 中断栈指针，与 x2 无关
+  input         hs_insp_we,    // 进入分配、返回释放，优先于软件写入
+  input  [31:0] hs_insp_wdata, // 硬件计算的新栈顶
+  input         hs_csr_save,   // 抢占父级时在陷入更新之前采样
+  input         hs_csr_restore,// 子级 mret 提交时原子恢复父级
+  input  [1:0]  hs_csr_idx,    // 四个快照槽编号
+  input         hs_csr_we,     // 从 DTCM 成功读回一个快照字
+  input  [31:0] hs_csr_wdata,  // 读响应数据
+  output [31:0] hs_csr_rdata,  // 后台压栈读快照
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION BEGIN
   output        csr_ier_we,     // 已提交的 IER 写脉冲
   output [15:0] csr_ier_wdata,  // IER 的新值
@@ -119,6 +132,25 @@ assign csr_ier_we = wbck_csr_wen & (csr_idx == `E203_FIQ_CSR_IER);
 assign csr_ier_wdata = wbck_csr_dat[15:0];
   // FIQ MODIFICATION END
 wire read_csr_ena = csr_rd_en & csr_ena & (~csr_access_ilgl);
+  // HYBRID MODIFICATION BEGIN
+
+// 路由只在空闲时逐位更新，未选中的独立外部引脚仍经原同步器。
+wire sel_we = wbck_csr_wen & (csr_idx == `E203_FIQ_CSR_SEL);
+wire [15:0] sel_nxt = (fiq_sel & fiq_sel_lock) | (wbck_csr_dat[15:0] & ~fiq_sel_lock);
+sirv_gnrl_dfflr #(16) sel_dfflr (sel_we, sel_nxt, fiq_sel, clk, rst_n);
+
+// 保存与默认栈顶的异或值，复用复位为零的通用 DFF。非法指针保持旧值。
+// 软件只允许在没有活动 FIQ 时改写，至少留出一帧，后续逐层检查剩余空间。
+localparam [31:0] HS_FIRST_SIZE = {24'b0, `E203_HS_REG_COUNT, 2'b0};
+wire insp_legal = (~|wbck_csr_dat[1:0]) & (wbck_csr_dat <= `E203_HS_TOP)
+                & (wbck_csr_dat >= `E203_HS_LIMIT + HS_FIRST_SIZE);
+wire insp_sw_we = wbck_csr_wen & (csr_idx == `E203_HS_CSR_INSP) & ~fiq_active & insp_legal;
+wire [31:0] insp_nxt = (hs_insp_we ? hs_insp_wdata : wbck_csr_dat) ^ `E203_HS_TOP;
+wire [31:0] insp_r;
+sirv_gnrl_dfflr #(32) insp_dfflr (hs_insp_we | insp_sw_we, insp_nxt, insp_r, clk, rst_n);
+assign csr_insp = insp_r ^ `E203_HS_TOP;
+wire [31:0] saved_epc, saved_status, saved_cause, saved_tval;
+  // HYBRID MODIFICATION END
 
 wire [1:0] priv_mode = u_mode ? 2'b00 : 
                        s_mode ? 2'b01 :
@@ -148,6 +180,9 @@ wire wr_mstatus = sel_mstatus & csr_wr_en;
 wire status_mpie_r;
     // The MPIE Feilds will be updates when: 
 wire status_mpie_ena  = 
+  // HYBRID MODIFICATION BEGIN
+        hs_csr_restore |
+  // HYBRID MODIFICATION END
         // The CSR is written by CSR instructions
         (wr_mstatus & wbck_csr_wen) |
         // The MRET instruction commited
@@ -156,6 +191,9 @@ wire status_mpie_ena  =
         cmt_status_ena;
 
 wire status_mpie_nxt    = 
+  // HYBRID MODIFICATION BEGIN
+    hs_csr_restore ? saved_status[7] :
+  // HYBRID MODIFICATION END
     //   See Priv SPEC:
     //       When a trap is taken from privilege mode y into privilege
     //       mode x, xPIE is set to the value of xIE;
@@ -179,6 +217,9 @@ sirv_gnrl_dfflr #(1) status_mpie_dfflr (status_mpie_ena, status_mpie_nxt, status
     // The MIE Feilds will be updates same as MPIE
 wire status_mie_ena  = status_mpie_ena; 
 wire status_mie_nxt    = 
+  // HYBRID MODIFICATION BEGIN
+    hs_csr_restore ? saved_status[3] :
+  // HYBRID MODIFICATION END
     //   See Priv SPEC:
     //       When a trap is taken from privilege mode y into privilege
     //       mode x, xPIE is set to the value of xIE,
@@ -504,10 +545,14 @@ assign tcm_cgstop = mcgstop_r[1];// Stop TCM  clock gating
 wire sel_mepc = (csr_idx == 12'h341);
 wire rd_mepc = sel_mepc & csr_rd_en;
 wire wr_mepc = sel_mepc & csr_wr_en;
-wire epc_ena = (wr_mepc & wbck_csr_wen) | cmt_epc_ena;
+  // HYBRID MODIFICATION BEGIN
+wire epc_ena = hs_csr_restore | (wr_mepc & wbck_csr_wen) | cmt_epc_ena;
+  // HYBRID MODIFICATION END
 wire [`E203_PC_SIZE-1:0] epc_r;
 wire [`E203_PC_SIZE-1:0] epc_nxt;
-assign epc_nxt[`E203_PC_SIZE-1:1] = cmt_epc_ena ? cmt_epc[`E203_PC_SIZE-1:1] : wbck_csr_dat[`E203_PC_SIZE-1:1];
+  // HYBRID MODIFICATION BEGIN
+assign epc_nxt[`E203_PC_SIZE-1:1] = hs_csr_restore ? saved_epc[`E203_PC_SIZE-1:1] : cmt_epc_ena ? cmt_epc[`E203_PC_SIZE-1:1] : wbck_csr_dat[`E203_PC_SIZE-1:1];
+  // HYBRID MODIFICATION END
 assign epc_nxt[0] = 1'b0;// Must not hold PC which will generate the misalign exception according to ISA
 sirv_gnrl_dfflr #(`E203_PC_SIZE) epc_dfflr (epc_ena, epc_nxt, epc_r, clk, rst_n);
 wire [`E203_XLEN-1:0] csr_mepc;
@@ -521,14 +566,20 @@ assign csr_epc_r = csr_mepc;
 wire sel_mcause = (csr_idx == 12'h342);
 wire rd_mcause = sel_mcause & csr_rd_en;
 wire wr_mcause = sel_mcause & csr_wr_en;
-wire cause_ena = (wr_mcause & wbck_csr_wen) | cmt_cause_ena;
+  // HYBRID MODIFICATION BEGIN
+wire cause_ena = hs_csr_restore | (wr_mcause & wbck_csr_wen) | cmt_cause_ena;
+  // HYBRID MODIFICATION END
 wire [`E203_XLEN-1:0] cause_r;
 wire [`E203_XLEN-1:0] cause_nxt;
-assign cause_nxt[31]  = cmt_cause_ena ? cmt_cause[31] : wbck_csr_dat[31];
+  // HYBRID MODIFICATION BEGIN
+assign cause_nxt[31]  = hs_csr_restore ? saved_cause[31] : cmt_cause_ena ? cmt_cause[31] : wbck_csr_dat[31];
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION BEGIN
 // FIQ 的机器中断原因编号为 16..31，需保留第 4 位。
 assign cause_nxt[30:5] = 26'b0;
-assign cause_nxt[4:0] = cmt_cause_ena ? cmt_cause[4:0] : wbck_csr_dat[4:0];
+  // HYBRID MODIFICATION BEGIN
+assign cause_nxt[4:0] = hs_csr_restore ? saved_cause[4:0] : cmt_cause_ena ? cmt_cause[4:0] : wbck_csr_dat[4:0];
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION END
 sirv_gnrl_dfflr #(`E203_XLEN) cause_dfflr (cause_ena, cause_nxt, cause_r, clk, rst_n);
 wire [`E203_XLEN-1:0] csr_mcause = cause_r;
@@ -541,14 +592,39 @@ wire sel_mbadaddr = (csr_idx == 12'h343);
 wire rd_mbadaddr = sel_mbadaddr & csr_rd_en;
 wire wr_mbadaddr = sel_mbadaddr & csr_wr_en;
 wire cmt_trap_badaddr_ena = cmt_badaddr_ena;
-wire badaddr_ena = (wr_mbadaddr & wbck_csr_wen) | cmt_trap_badaddr_ena;
+  // HYBRID MODIFICATION BEGIN
+wire badaddr_ena = hs_csr_restore | (wr_mbadaddr & wbck_csr_wen) | cmt_trap_badaddr_ena;
+  // HYBRID MODIFICATION END
 wire [`E203_ADDR_SIZE-1:0] badaddr_r;
 wire [`E203_ADDR_SIZE-1:0] badaddr_nxt;
-assign badaddr_nxt = cmt_trap_badaddr_ena ? cmt_badaddr : wbck_csr_dat[`E203_ADDR_SIZE-1:0];
+  // HYBRID MODIFICATION BEGIN
+assign badaddr_nxt = hs_csr_restore ? saved_tval : cmt_trap_badaddr_ena ? cmt_badaddr : wbck_csr_dat[`E203_ADDR_SIZE-1:0];
+  // HYBRID MODIFICATION END
 sirv_gnrl_dfflr #(`E203_ADDR_SIZE) badaddr_dfflr (badaddr_ena, badaddr_nxt, badaddr_r, clk, rst_n);
 wire [`E203_XLEN-1:0] csr_mbadaddr;
 wire dummy_1;
 assign {dummy_1,csr_mbadaddr} = {{`E203_XLEN+1-`E203_ADDR_SIZE{1'b0}},badaddr_r};
+  // HYBRID MODIFICATION BEGIN
+
+// 与后台寄存器组同寿命的一份父级快照。嵌套被接纳时同时采样四个旧值，
+// 当前 ISR 可立即改写自己的 CSR。更深层复用快照前，前一帧必已写完。
+// 出栈只写快照，直到 mret 握手才替换架构 CSR，重定向仍使用子级 mepc。
+wire save_epc    = hs_csr_save | (hs_csr_we & (hs_csr_idx == 2'd0));
+wire save_status = hs_csr_save | (hs_csr_we & (hs_csr_idx == 2'd1));
+wire save_cause  = hs_csr_save | (hs_csr_we & (hs_csr_idx == 2'd2));
+wire save_tval   = hs_csr_save | (hs_csr_we & (hs_csr_idx == 2'd3));
+sirv_gnrl_dfflr #(32) saved_epc_dfflr
+    (save_epc, hs_csr_save ? csr_mepc : hs_csr_wdata, saved_epc, clk, rst_n);
+sirv_gnrl_dfflr #(32) saved_status_dfflr
+    (save_status, hs_csr_save ? csr_mstatus : hs_csr_wdata, saved_status, clk, rst_n);
+sirv_gnrl_dfflr #(32) saved_cause_dfflr
+    (save_cause, hs_csr_save ? csr_mcause : hs_csr_wdata, saved_cause, clk, rst_n);
+sirv_gnrl_dfflr #(32) saved_tval_dfflr
+    (save_tval, hs_csr_save ? csr_mbadaddr : hs_csr_wdata, saved_tval, clk, rst_n);
+assign hs_csr_rdata = (hs_csr_idx == 2'd0) ? saved_epc :
+                      (hs_csr_idx == 2'd1) ? saved_status :
+                      (hs_csr_idx == 2'd2) ? saved_cause : saved_tval;
+  // HYBRID MODIFICATION END
 
 // We dont support the delegation scheme, so no need to implement
 //   delegete registers
@@ -664,6 +740,10 @@ assign s_mode = 1'b0;
 assign h_mode = 1'b0;
 assign m_mode = 1'b1;
 assign read_csr_dat = `E203_XLEN'b0 
+  // HYBRID MODIFICATION BEGIN
+               | ({32{csr_rd_en & (csr_idx == `E203_HS_CSR_INSP)}} & csr_insp)
+               | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_SEL)}} & {16'b0, fiq_sel})
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION BEGIN
                | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_IER)}} & {16'b0, fic_ier})
                | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_REQ)}} & {16'b0, fic_int_req})

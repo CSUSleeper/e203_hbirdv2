@@ -27,6 +27,9 @@
 
 
 module e203_exu_excp(
+  // HYBRID MODIFICATION BEGIN
+  input hs_restore_lock, // 出栈启动后至 mret 完成，延迟调试进入，避免中途改写现场
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input         fiq_entry_valid, // 已查表且仍有资格的 FIQ
   input         fiq_wakeup,      // 不依赖全局 MIE 的 WFI 唤醒源
@@ -330,7 +333,9 @@ module e203_exu_excp(
   sirv_gnrl_dfflr #(1) step_req_dfflr (step_req_ena, step_req_nxt, step_req_r, clk, rst_n);
 
       // The debug-mode will mask off the debug-mode-entry
-  wire dbg_entry_mask  = dbg_mode;
+  // HYBRID MODIFICATION BEGIN
+  wire dbg_entry_mask  = dbg_mode | hs_restore_lock;
+  // HYBRID MODIFICATION END
   assign dbg_entry_req = (~dbg_entry_mask) & (
                   // Why do we put a AMO_wait here, because the AMO instructions 
                   //   is atomic, we must wait it to complete its all atomic operations

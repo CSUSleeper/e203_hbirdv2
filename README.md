@@ -1,6 +1,16 @@
 Hummingbirdv2 E203 Core and SoC 
 ===============================
 
+## 快速中断方案三 · 影子寄存器与后台硬件压栈
+
+主程序使用 RF0。Core 接纳快速中断时，立即切到另一组寄存器执行 ISR，`e203_hs_ctrl` 同时把原组的 x1～x31 保存到 DTCM。直接父级仍在另一组时，`mret` 等本帧写完就能切回，无需读栈。寄存器组被更深一层复用后，硬件先恢复被覆盖的现场，再提交返回。
+
+- 最多同时 **4 层**，含最外层。ISR 执行 `csrsi mstatus, 8` 后允许更高优先级抢占。嵌套时额外保护父级的 `mepc`、`mstatus`、`mcause` 和 `mtval`。
+- 片上外设复位后走原 PLIC。`FIQ_SEL`（`0x7C5`）按位选路，`IER`（`0x7C0`）按位使能，沿用标准 CSR 指令和原工具链。
+- 请为硬件栈保留 **`0x9000EC00`～`0x9000EFFF`**。独立指针 `INSP`（`0x7C4`）复位为 `0x9000F000`。ISR 入口须自行初始化所用寄存器，包括需要用到的 `sp`。
+
+[架构、栈帧和验证记录](doc/E203_HYBRID.md) · [纯汇编与 VCS 操作步骤](doc/E203_UART1_FIQ.md) · [UART1 单层](vsim/uart1_fiq.S) · [PLIC/FIC 双向切换](vsim/uart1_route.S) · [四层嵌套](vsim/hybrid_nested.S)
+
 [![Deploy Documentation](https://github.com/riscv-mcu/e203_hbirdv2/workflows/Deploy%20Documentation/badge.svg)](https://doc.nucleisys.com/hbirdv2)
 
 > [!NOTE]

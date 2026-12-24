@@ -459,6 +459,9 @@ module e203_subsys_main(
   wire [`E203_XLEN-1:0]        mem_icb_rsp_rdata;
 
   wire  plic_ext_irq;
+  // HYBRID MODIFICATION BEGIN
+  wire [15:0] periph_irq, fiq_sel;
+  // HYBRID MODIFICATION END
   wire  clint_sft_irq;
   wire  clint_tmr_irq;
 
@@ -470,6 +473,10 @@ module e203_subsys_main(
 
 
   e203_cpu_top u_e203_cpu_top(
+  // HYBRID MODIFICATION BEGIN
+    .periph_irq (periph_irq),
+    .fiq_sel    (fiq_sel),
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fic_irq_a (fic_irq_a),
   // FIQ MODIFICATION END
@@ -643,6 +650,10 @@ module e203_subsys_main(
 
 
  e203_subsys_plic u_e203_subsys_plic(
+  // HYBRID MODIFICATION BEGIN
+    .periph_irq (periph_irq),
+    .fiq_sel    (fiq_sel),
+  // HYBRID MODIFICATION END
     .plic_icb_cmd_valid     (plic_icb_cmd_valid),
     .plic_icb_cmd_ready     (plic_icb_cmd_ready),
     .plic_icb_cmd_addr      (plic_icb_cmd_addr ),

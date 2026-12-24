@@ -19,7 +19,11 @@ module tb_top();
   `define PC_TMR_IRQ_BEFOR_MRET `E203_PC_SIZE'h800000d6
   `define PC_AFTER_SETMTVEC     `E203_PC_SIZE'h8000015C
 
-  wire [`E203_XLEN-1:0] x3 = `EXU.u_e203_exu_regfile.rf_r[3];
+  // HYBRID MODIFICATION BEGIN
+  // 原测试平台按 x3 判定结果，跟随当前组，避免 ISR 内失败误读主程序 x3。
+  wire [`E203_XLEN-1:0] x3 = `EXU.bank_sel ? `EXU.u_e203_exu_regfile_shadow.rf_r[3]
+                                             : `EXU.u_e203_exu_regfile.rf_r[3];
+  // HYBRID MODIFICATION END
   wire [`E203_PC_SIZE-1:0] pc = `EXU.u_e203_exu_commit.alu_cmt_i_pc;
   wire [`E203_PC_SIZE-1:0] pc_vld = `EXU.u_e203_exu_commit.alu_cmt_i_valid;
 
@@ -304,7 +308,15 @@ module tb_top();
   wire jtag_DRV_TDO = 1'b0;
 
 
+  // HYBRID MODIFICATION BEGIN
+  // 未驱动的独立快速中断输入保持低电平，UART 等仍使用真实外设。
+  reg [15:0] tb_fic_irq_a;
+  initial tb_fic_irq_a = 16'b0;
+  // HYBRID MODIFICATION END
 e203_soc_top u_e203_soc_top(
+  // HYBRID MODIFICATION BEGIN
+  .fic_irq_a (tb_fic_irq_a),
+  // HYBRID MODIFICATION END
    
    .hfextclk(hfclk),
    .hfxoscen(),

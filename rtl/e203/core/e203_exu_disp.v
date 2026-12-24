@@ -27,6 +27,9 @@
 `include "e203_defines.v"
 
 module e203_exu_disp(
+  // HYBRID MODIFICATION BEGIN
+  input hs_fault, // 仅在栈访问无法恢复时冻结发射，正常后台压栈不阻塞 ISR
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input  fiq_active, // FIQ 服务期间，返回前排空现场相关的访存
   // FIQ MODIFICATION END
@@ -220,6 +223,9 @@ module e203_exu_disp(
                & (disp_fence_fencei ? oitf_empty : 1'b1)
   // FIQ MODIFICATION BEGIN
                & (~disp_fiq_mret | oitf_empty)
+  // HYBRID MODIFICATION BEGIN
+               & ~hs_fault
+  // HYBRID MODIFICATION END
   // FIQ MODIFICATION END
                  // If it was a WFI instruction commited halt req, then it will stall the disaptch
                & (~wfi_halt_exu_req)   
