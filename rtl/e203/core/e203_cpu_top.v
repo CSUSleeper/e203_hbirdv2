@@ -28,6 +28,10 @@
 `include "e203_defines.v"
 
 module e203_cpu_top(
+  // VCS MODIFICATION BEGIN
+  input  [15:0] periph_irq, // 同域外设，WDG/RTC 已在子系统同步
+  output [15:0] fiq_sel,    // 选择外设进 FIC，同时屏蔽同源 PLIC 输入
+  // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input  [15:0] fic_irq_a, // 16 路高电平有效的异步快速中断输入
   // FIQ MODIFICATION END
@@ -346,6 +350,10 @@ module e203_cpu_top(
     `endif
 
   e203_cpu #(.MASTER(1)) u_e203_cpu(
+  // VCS MODIFICATION BEGIN
+    .periph_irq              (periph_irq),
+    .fiq_sel                 (fiq_sel),
+  // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fic_irq_a (fic_irq_a),
   // FIQ MODIFICATION END

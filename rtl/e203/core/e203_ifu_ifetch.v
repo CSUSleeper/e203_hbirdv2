@@ -27,6 +27,9 @@
 `include "e203_defines.v"
 
 module e203_ifu_ifetch(
+  // VCS MODIFICATION BEGIN
+  input [31:0] cse_ifu_wait, // 为 1 的基址寄存器尚未恢复
+  // VCS MODIFICATION END
   output[`E203_PC_SIZE-1:0] inspect_pc,
 
 
@@ -393,7 +396,13 @@ module e203_ifu_ifetch(
 
   );
 
-  wire bpu_wait;
+  // VCS MODIFICATION BEGIN
+  // JALR 在进入 IR 前就可能读取 x1 或 rs1。等该位恢复后重用原 BPU，
+  // 等待时保留取指响应，原有 flush 的优先权不变。
+  wire bpu_wait_raw;
+  wire cse_jalr_wait = ifu_rsp_valid & minidec_jalr & cse_ifu_wait[minidec_jalr_rs1idx];
+  wire bpu_wait = bpu_wait_raw | cse_jalr_wait;
+  // VCS MODIFICATION END
   wire [`E203_PC_SIZE-1:0] prdt_pc_add_op1;  
   wire [`E203_PC_SIZE-1:0] prdt_pc_add_op2;
 
@@ -416,7 +425,9 @@ module e203_ifu_ifetch(
 
     .jalr_rs1idx_cam_irrdidx  (jalr_rs1idx_cam_irrdidx),
   
-    .bpu_wait                 (bpu_wait       ),  
+  // VCS MODIFICATION BEGIN
+    .bpu_wait                 (bpu_wait_raw   ),
+  // VCS MODIFICATION END
     .prdt_taken               (prdt_taken     ),  
     .prdt_pc_add_op1          (prdt_pc_add_op1),  
     .prdt_pc_add_op2          (prdt_pc_add_op2),

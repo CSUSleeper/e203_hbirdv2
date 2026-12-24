@@ -47,6 +47,9 @@ module e203_exu_branchslv(
 
 
   input  nonalu_excpirq_flush_req_raw,
+  // VCS MODIFICATION BEGIN
+  input  cse_hold_mret, // 父级 CSR 尚未就绪时保持原指令，不接收冲刷应答
+  // VCS MODIFICATION END
   input  brchmis_flush_ack,
   output brchmis_flush_req,
   output [`E203_PC_SIZE-1:0] brchmis_flush_add_op1,  
@@ -66,8 +69,12 @@ module e203_exu_branchslv(
   wire brchmis_flush_ack_pre;
   wire brchmis_flush_req_pre;
 
-  assign brchmis_flush_req = brchmis_flush_req_pre & (~nonalu_excpirq_flush_req_raw);
-  assign brchmis_flush_ack_pre = brchmis_flush_ack & (~nonalu_excpirq_flush_req_raw);
+  // VCS MODIFICATION BEGIN
+  // 不将阻塞反馈给异常请求。只有真正的 FIQ 返回才需等待父级 CSR。
+  wire branch_block = nonalu_excpirq_flush_req_raw | (cmt_i_mret & cse_hold_mret);
+  assign brchmis_flush_req = brchmis_flush_req_pre & ~branch_block;
+  assign brchmis_flush_ack_pre = brchmis_flush_ack & ~branch_block;
+  // VCS MODIFICATION END
   // In Two stage impelmentation, several branch instructions are handled as below:
   //   * It is predicted at IFU, and target is handled in IFU. But 
   //             we need to check if it is predicted correctly or not. If not,

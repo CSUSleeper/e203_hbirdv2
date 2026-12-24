@@ -29,6 +29,19 @@
   `ifdef E203_HAS_DTCM //{
 
 module e203_dtcm_ctrl(
+  // VCS MODIFICATION BEGIN
+  // CSE 专用 ICB，命令与响应分开握手，使用 DTCM 局部字节地址。
+  input  cse2dtcm_icb_cmd_valid,
+  output cse2dtcm_icb_cmd_ready,
+  input  [`E203_DTCM_ADDR_WIDTH-1:0] cse2dtcm_icb_cmd_addr,
+  input  cse2dtcm_icb_cmd_read,
+  input  [31:0] cse2dtcm_icb_cmd_wdata,
+  input  [3:0] cse2dtcm_icb_cmd_wmask,
+  output cse2dtcm_icb_rsp_valid,
+  input  cse2dtcm_icb_rsp_ready,
+  output cse2dtcm_icb_rsp_err,
+  output [31:0] cse2dtcm_icb_rsp_rdata,
+  // VCS MODIFICATION END
   output dtcm_active,
   // The cgstop is coming from CSR (0xBFE mcgstop)'s filed 1
   // // This register is our self-defined CSR register to disable the 
@@ -106,14 +119,16 @@ module e203_dtcm_ctrl(
   wire arbt_icb_rsp_err;
   wire [`E203_DTCM_DATA_WIDTH-1:0] arbt_icb_rsp_rdata;
 
-  `ifdef E203_HAS_DTCM_EXTITF //{
+  // VCS MODIFICATION BEGIN
+  // 复用原有的主设备编号 FIFO。固定优先级从高到低为 LSU、CSE、外部。
+  `ifdef E203_HAS_DTCM_EXTITF
+      localparam DTCM_ARBT_I_NUM = 3;
+      localparam DTCM_ARBT_I_PTR_W = 2;
+  `else
       localparam DTCM_ARBT_I_NUM = 2;
       localparam DTCM_ARBT_I_PTR_W = 1;
-  `else//}{
-      localparam DTCM_ARBT_I_NUM = 1;
-      localparam DTCM_ARBT_I_PTR_W = 1;
-  `endif//}
-
+  `endif
+  // VCS MODIFICATION END
   wire [DTCM_ARBT_I_NUM*1-1:0] arbt_bus_icb_cmd_valid;
   wire [DTCM_ARBT_I_NUM*1-1:0] arbt_bus_icb_cmd_ready;
   wire [DTCM_ARBT_I_NUM*`E203_DTCM_ADDR_WIDTH-1:0] arbt_bus_icb_cmd_addr;
@@ -126,12 +141,14 @@ module e203_dtcm_ctrl(
   wire [DTCM_ARBT_I_NUM*1-1:0] arbt_bus_icb_rsp_err;
   wire [DTCM_ARBT_I_NUM*`E203_DTCM_DATA_WIDTH-1:0] arbt_bus_icb_rsp_rdata;
 
+  // VCS MODIFICATION BEGIN
   assign arbt_bus_icb_cmd_valid =
       //LSU take higher priority
                            {
                       `ifdef E203_HAS_DTCM_EXTITF //{
                              ext2dtcm_icb_cmd_valid,
                       `endif//}
+                             cse2dtcm_icb_cmd_valid,
                              lsu2dtcm_icb_cmd_valid
                            } ;
   assign arbt_bus_icb_cmd_addr =
@@ -139,6 +156,7 @@ module e203_dtcm_ctrl(
                       `ifdef E203_HAS_DTCM_EXTITF //{
                              ext2dtcm_icb_cmd_addr,
                       `endif//}
+                             cse2dtcm_icb_cmd_addr,
                              lsu2dtcm_icb_cmd_addr
                            } ;
   assign arbt_bus_icb_cmd_read =
@@ -146,6 +164,7 @@ module e203_dtcm_ctrl(
                       `ifdef E203_HAS_DTCM_EXTITF //{
                              ext2dtcm_icb_cmd_read,
                       `endif//}
+                             cse2dtcm_icb_cmd_read,
                              lsu2dtcm_icb_cmd_read
                            } ;
   assign arbt_bus_icb_cmd_wdata =
@@ -153,6 +172,7 @@ module e203_dtcm_ctrl(
                       `ifdef E203_HAS_DTCM_EXTITF //{
                              ext2dtcm_icb_cmd_wdata,
                       `endif//}
+                             cse2dtcm_icb_cmd_wdata,
                              lsu2dtcm_icb_cmd_wdata
                            } ;
   assign arbt_bus_icb_cmd_wmask =
@@ -160,12 +180,14 @@ module e203_dtcm_ctrl(
                       `ifdef E203_HAS_DTCM_EXTITF //{
                              ext2dtcm_icb_cmd_wmask,
                       `endif//}
+                             cse2dtcm_icb_cmd_wmask,
                              lsu2dtcm_icb_cmd_wmask
                            } ;
   assign                   {
                       `ifdef E203_HAS_DTCM_EXTITF //{
                              ext2dtcm_icb_cmd_ready,
                       `endif//}
+                             cse2dtcm_icb_cmd_ready,
                              lsu2dtcm_icb_cmd_ready
                            } = arbt_bus_icb_cmd_ready;
 
@@ -174,27 +196,31 @@ module e203_dtcm_ctrl(
                       `ifdef E203_HAS_DTCM_EXTITF //{
                              ext2dtcm_icb_rsp_valid,
                       `endif//}
+                             cse2dtcm_icb_rsp_valid,
                              lsu2dtcm_icb_rsp_valid
                            } = arbt_bus_icb_rsp_valid;
   assign                   {
                       `ifdef E203_HAS_DTCM_EXTITF //{
                              ext2dtcm_icb_rsp_err,
                       `endif//}
+                             cse2dtcm_icb_rsp_err,
                              lsu2dtcm_icb_rsp_err
                            } = arbt_bus_icb_rsp_err;
   assign                   {
                       `ifdef E203_HAS_DTCM_EXTITF //{
                              ext2dtcm_icb_rsp_rdata,
                       `endif//}
+                             cse2dtcm_icb_rsp_rdata,
                              lsu2dtcm_icb_rsp_rdata
                            } = arbt_bus_icb_rsp_rdata;
   assign arbt_bus_icb_rsp_ready = {
                       `ifdef E203_HAS_DTCM_EXTITF //{
                              ext2dtcm_icb_rsp_ready,
                       `endif//}
+                             cse2dtcm_icb_rsp_ready,
                              lsu2dtcm_icb_rsp_ready
                            };
-
+  // VCS MODIFICATION END
   sirv_gnrl_icb_arbt # (
   .ARBT_SCHEME (0),// Priority based
   .ALLOW_0CYCL_RSP (0),// Dont allow the 0 cycle response because for ITCM and DTCM, 
@@ -331,7 +357,9 @@ module e203_dtcm_ctrl(
   assign arbt_icb_rsp_rdata = sram_icb_rsp_rdata;
 
 
-  assign dtcm_active = lsu2dtcm_icb_cmd_valid | dtcm_sram_ctrl_active
+  // VCS MODIFICATION BEGIN
+  assign dtcm_active = cse2dtcm_icb_cmd_valid | lsu2dtcm_icb_cmd_valid | dtcm_sram_ctrl_active
+  // VCS MODIFICATION END
        `ifdef E203_HAS_DTCM_EXTITF //{
                      | ext2dtcm_icb_cmd_valid
        `endif//}

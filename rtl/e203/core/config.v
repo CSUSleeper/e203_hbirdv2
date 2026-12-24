@@ -20,7 +20,9 @@
 `define E203_CFG_DEBUG_HAS_JTAG
 `define E203_CFG_IRQ_NEED_SYNC
 // FIQ MODIFICATION BEGIN
-// 快速中断向量表占用 PPI 中独立的 64 字节窗口，按表项编号寻址。
+  // VCS MODIFICATION BEGIN
+// 增强向量表占用 PPI 中 128 字节，每项低字是入口，高字是保护位图。
+  // VCS MODIFICATION END
 `define E203_CFG_IVT_BASE 32'h1005_0000
 // FIQ MODIFICATION END
 

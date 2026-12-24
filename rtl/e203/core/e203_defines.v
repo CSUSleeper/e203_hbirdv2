@@ -273,7 +273,9 @@
 //
 `define E203_ASYNC_FF_LEVELS   2
 // FIQ MODIFICATION BEGIN
-// 16 路电平中断，表项为 32 位绝对地址。公共版本禁止快速中断嵌套。
+// VCS MODIFICATION BEGIN
+// 16 路电平中断。EIVT 每项为 32 位入口和 32 位保护位图，嵌套上限见下方。
+// VCS MODIFICATION END
 `define E203_FIC_IRQ_NUM    16
 `define E203_FIC_ID_WIDTH   4
 `define E203_IVT_BASE       `E203_CFG_IVT_BASE
@@ -282,6 +284,17 @@
 `define E203_FIQ_CSR_CUR    12'h7C2
 `define E203_FIQ_CSR_ERR    12'h7C3
 // FIQ MODIFICATION END
+  // VCS MODIFICATION BEGIN
+// 方案四使用 32 个整数寄存器、独立 INSP 和四层紧凑帧。
+// 默认栈顶下方保留 1 KiB。软件写入需保证即使各层全选也不会溢出。
+`define E203_CSE_CSR_INSP   12'h7C4
+`define E203_FIQ_CSR_SEL    12'h7C5
+`define E203_CSE_CSR_EIA    12'h7C6
+`define E203_CSE_LEVELS     4
+`define E203_CSE_TOP        (`E203_DTCM_ADDR_BASE + (32'd1 << `E203_DTCM_ADDR_WIDTH) - 32'd4096)
+`define E203_CSE_LIMIT      (`E203_CSE_TOP - 32'd1024)
+`define E203_CSE_MAX_BYTES  ((`E203_CSE_LEVELS * 35 - 4) * 4)
+  // VCS MODIFICATION END
 //`ifdef E203_CFG_OITF_DEPTH_IS_1
 //  `define E203_OITF_DEPTH     1
 //  `define E203_OITF_DEPTH_IS_1

@@ -28,6 +28,21 @@
 `include "e203_defines.v"
 
 module e203_core(
+  // VCS MODIFICATION BEGIN
+  input  [15:0] periph_irq, // 同域外设，WDG/RTC 已在子系统同步
+  output [15:0] fiq_sel,    // 选择外设进 FIC，同时屏蔽同源 PLIC 输入
+  // CSE 专用 ICB，命令与响应分开握手，使用 DTCM 局部字节地址。
+  output cse2dtcm_icb_cmd_valid,
+  input  cse2dtcm_icb_cmd_ready,
+  output [`E203_DTCM_ADDR_WIDTH-1:0] cse2dtcm_icb_cmd_addr,
+  output cse2dtcm_icb_cmd_read,
+  output [31:0] cse2dtcm_icb_cmd_wdata,
+  output [3:0] cse2dtcm_icb_cmd_wmask,
+  input  cse2dtcm_icb_rsp_valid,
+  output cse2dtcm_icb_rsp_ready,
+  input  cse2dtcm_icb_rsp_err,
+  input  [31:0] cse2dtcm_icb_rsp_rdata,
+  // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input [`E203_FIC_IRQ_NUM-1:0] fic_irq_r, // 外部独立同步器的输出
   // FIQ MODIFICATION END
@@ -376,7 +391,13 @@ module e203_core(
 
   wire itcm_nohold;
 
+  // VCS MODIFICATION BEGIN
+  wire [31:0] cse_ifu_wait; // 被恢复程序尚不能用于 JALR 预测的寄存器
+  // VCS MODIFICATION END
   e203_ifu u_e203_ifu(
+  // VCS MODIFICATION BEGIN
+    .cse_ifu_wait            (cse_ifu_wait),
+  // VCS MODIFICATION END
     .inspect_pc   (inspect_pc),
 
     .ifu_active      (ifu_active),
@@ -490,10 +511,17 @@ module e203_core(
   wire fiq, ivt_req_ready, ivt_rsp_valid, ivt_rsp_ready, ivt_rsp_err;
   wire [3:0] fiq_id;
   wire [31:0] ivt_rsp_pc;
+  // VCS MODIFICATION BEGIN
+  wire [31:0] ivt_rsp_mask; // 同一个 EIVT 表项中的保护位图
+  // VCS MODIFICATION END
   wire ivt_rd_cmd_valid, ivt_rd_cmd_ready;
-  wire [5:0] ivt_rd_cmd_addr;
+  // VCS MODIFICATION BEGIN
+  wire [6:0] ivt_rd_cmd_addr;
+  // VCS MODIFICATION END
   wire ivt_rd_rsp_valid, ivt_rd_rsp_ready, ivt_rd_rsp_err;
-  wire [31:0] ivt_rd_rsp_rdata;
+  // VCS MODIFICATION BEGIN
+  wire [63:0] ivt_rd_rsp_rdata;
+  // VCS MODIFICATION END
   wire ivt_icb_cmd_valid, ivt_icb_cmd_ready, ivt_icb_cmd_read;
   wire [31:0] ivt_icb_cmd_addr, ivt_icb_cmd_wdata;
   wire [3:0] ivt_icb_cmd_wmask;
@@ -501,6 +529,9 @@ module e203_core(
   wire [31:0] ivt_icb_rsp_rdata;
 
   e203_ivt_ctrl u_e203_ivt_ctrl (
+  // VCS MODIFICATION BEGIN
+    .ivt_rsp_mask            (ivt_rsp_mask),
+  // VCS MODIFICATION END
     .fiq                   (fiq),
     .fiq_id                (fiq_id),
     .ivt_req_ready         (ivt_req_ready),
@@ -545,6 +576,23 @@ module e203_core(
   // FIQ MODIFICATION END
 
   e203_exu u_e203_exu(
+  // VCS MODIFICATION BEGIN
+    .periph_irq              (periph_irq),
+    .fiq_sel                 (fiq_sel),
+  // CSE 专用 ICB，命令与响应分开握手，使用 DTCM 局部字节地址。
+    .cse2dtcm_icb_cmd_valid  (cse2dtcm_icb_cmd_valid),
+    .cse2dtcm_icb_cmd_ready  (cse2dtcm_icb_cmd_ready),
+    .cse2dtcm_icb_cmd_addr   (cse2dtcm_icb_cmd_addr),
+    .cse2dtcm_icb_cmd_read   (cse2dtcm_icb_cmd_read),
+    .cse2dtcm_icb_cmd_wdata  (cse2dtcm_icb_cmd_wdata),
+    .cse2dtcm_icb_cmd_wmask  (cse2dtcm_icb_cmd_wmask),
+    .cse2dtcm_icb_rsp_valid  (cse2dtcm_icb_rsp_valid),
+    .cse2dtcm_icb_rsp_ready  (cse2dtcm_icb_rsp_ready),
+    .cse2dtcm_icb_rsp_err    (cse2dtcm_icb_rsp_err),
+    .cse2dtcm_icb_rsp_rdata  (cse2dtcm_icb_rsp_rdata),
+    .ivt_rsp_mask            (ivt_rsp_mask),
+    .cse_ifu_wait            (cse_ifu_wait),
+  // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fic_irq_r             (fic_irq_r),
     .fiq                   (fiq),

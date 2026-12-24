@@ -27,6 +27,9 @@
 `include "e203_defines.v"
 
 module e203_ifu(
+  // VCS MODIFICATION BEGIN
+  input [31:0] cse_ifu_wait, // 恢复阶段未就绪的间接跳转基址
+  // VCS MODIFICATION END
   output[`E203_PC_SIZE-1:0] inspect_pc,
   output ifu_active,
   input  itcm_nohold,
@@ -140,6 +143,9 @@ module e203_ifu(
   wire [`E203_INSTR_SIZE-1:0] ifu_rsp_instr; 
 
   e203_ifu_ifetch u_e203_ifu_ifetch(
+  // VCS MODIFICATION BEGIN
+    .cse_ifu_wait            (cse_ifu_wait),
+  // VCS MODIFICATION END
     .inspect_pc   (inspect_pc),
     .pc_rtvec      (pc_rtvec),  
     .ifu_req_valid (ifu_req_valid),

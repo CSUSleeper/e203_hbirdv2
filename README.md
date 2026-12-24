@@ -3,6 +3,17 @@ Hummingbirdv2 E203 Core and SoC
 
 [![Deploy Documentation](https://github.com/riscv-mcu/e203_hbirdv2/workflows/Deploy%20Documentation/badge.svg)](https://doc.nucleisys.com/hbirdv2)
 
+## 方案四 · EIVT + CSE + EIA
+
+本版在 E203 公共快速中断通路上实现按中断源选择保存寄存器、硬件出入栈和按依赖提前执行。仅使用一组通用寄存器，返回使用标准 `mret`，无需改编译器。
+
+- **EIVT** 每项 8 字节，低字为 ISR 绝对地址，高字为寄存器保护位图。原公共版只写入口的程序需要更新。软件须覆盖 ISR 及其调用路径会改写的寄存器。
+- **CSE** 在快速中断正式进入时与取指并行启动，按位图将选中的 x1～x31 保存到 DTCM。最多同时四层，嵌套时额外保存父级四个陷入 CSR。请为独立中断栈保留 `0x9000EC00～0x9000EFFF`。
+- **EIA** 允许满足依赖的整数和分支指令在保存、恢复过程中执行。CSR `0x7C6[0]` 默认开启，写 0 可做整帧等待对照。
+- **选路** 复位时片上外设仍走 PLIC。写 `0x7C5` 可逐路切至 FIC，独立外部引脚保留原同步通路。UART1 对应 bit 3。
+
+从 [UART1 纯汇编示例](vsim/uart1_fiq.S) 和 [VCS 运行步骤](doc/E203_UART1_FIQ.md) 开始。另见 [硬件结构、配置、栈帧、嵌套及验证记录](doc/E203_VCS.md)。RTL 的改动用 `VCS MODIFICATION BEGIN/END` 标记。
+
 > [!NOTE]
 > **Hummingbird E603** is now available —— a 64-bit RISC-V core you can
 freely use for academic and non-commercial projects.  

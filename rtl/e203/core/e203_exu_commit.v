@@ -29,6 +29,12 @@
 `include "e203_defines.v"
 
 module e203_exu_commit(
+  // VCS MODIFICATION BEGIN
+  input cse_can_enter,    // 完整帧、深度与栈空间允许
+  input cse_return_ready, // 返回所需的父级控制状态已就绪
+  input cse_busy,         // 搬运期间锁住异步陷入
+  input cse_fault,        // 故障停机
+  // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input         fiq_entry_valid, // 已查表且仍有资格的 FIQ
   input         fiq_wakeup,      // 不依赖全局 MIE 的 WFI 唤醒源
@@ -177,7 +183,13 @@ module e203_exu_commit(
 
   wire nonalu_excpirq_flush_req_raw;
 
+  // VCS MODIFICATION BEGIN
+  wire cse_hold_mret;
+  // VCS MODIFICATION END
   e203_exu_branchslv u_e203_exu_branchslv(
+  // VCS MODIFICATION BEGIN
+    .cse_hold_mret           (cse_hold_mret),
+  // VCS MODIFICATION END
     .cmt_i_ready             (alu_brchmis_cmt_i_ready    ),
     .cmt_i_valid             (alu_cmt_i_valid   ),  
     .cmt_i_rv32              (alu_cmt_i_rv32    ),  
@@ -234,11 +246,13 @@ module e203_exu_commit(
   sirv_gnrl_dfflr #(8) depth_dfflr (depth_ena, depth_nxt, normal_depth_r, clk, rst_n);
 
   assign core_fiq_allow = status_mie_r & ~dbg_mode & ~dbg_step_r & ~in_normal_trap;
-  // 本版没有父级硬件现场，禁止开启嵌套。优先级比较及父级号恢复保留在 FIC。
-  localparam FIQ_NEST_SUPPORTED = 1'b0;
-  assign core_fiq_nest_en = FIQ_NEST_SUPPORTED & fiq_active & core_fiq_allow;
-  // 查询可以与 OITF 排空重叠，最终接纳必须通过 excp 中的 oitf_empty 检查。
-  assign core_fiq_block = amo_wait | dbg_irq_r | dbg_halt_r;
+  // VCS MODIFICATION BEGIN
+  // EIA 可以早于整帧完成发射，但此时不能嵌套。保留原 MIE 和优先级规则。
+  assign core_fiq_nest_en = fiq_active & core_fiq_allow & cse_can_enter;
+  assign core_fiq_block = amo_wait | dbg_irq_r | dbg_halt_r | ~cse_can_enter;
+  // 有效 mret 先通知 CSE，待父级 CSR 预读完才提交，避免互相等待。
+  assign cse_hold_mret = fiq_active & ~in_normal_trap & ~dbg_mode & ~cse_return_ready;
+  // VCS MODIFICATION END
   assign core_fiq_kill = (commit_trap & ~fiq_enter) | cmt_dret_ena | cmt_mret_ena;
 
   // 只认可当前 FIQ 的 mret，不以通用的 flush 或分支重定向代替返回。
@@ -250,6 +264,9 @@ module e203_exu_commit(
 
 
   e203_exu_excp u_e203_exu_excp(
+  // VCS MODIFICATION BEGIN
+    .cse_lock                (cse_busy | cse_fault),
+  // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fiq_entry_valid       (fiq_entry_valid),
     .fiq_wakeup            (fiq_wakeup),

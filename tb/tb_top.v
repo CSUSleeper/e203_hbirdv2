@@ -304,7 +304,15 @@ module tb_top();
   wire jtag_DRV_TDO = 1'b0;
 
 
+  // VCS MODIFICATION BEGIN
+  // 独立引脚默认无请求，GPIO 和 UART 经真实外设及选路逻辑触发。
+  reg [15:0] tb_fic_irq_a;
+  initial tb_fic_irq_a = 16'b0;
+  // VCS MODIFICATION END
 e203_soc_top u_e203_soc_top(
+  // VCS MODIFICATION BEGIN
+  .fic_irq_a (tb_fic_irq_a),
+  // VCS MODIFICATION END
    
    .hfextclk(hfclk),
    .hfxoscen(),

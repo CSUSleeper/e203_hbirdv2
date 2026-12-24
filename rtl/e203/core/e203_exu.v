@@ -27,6 +27,25 @@
 `include "e203_defines.v"
 
 module e203_exu(
+  // VCS MODIFICATION BEGIN
+  input  [15:0] periph_irq, // 同域外设，WDG/RTC 已在子系统同步
+  output [15:0] fiq_sel,    // 选择外设进 FIC，同时屏蔽同源 PLIC 输入
+  // CSE 专用 ICB，命令与响应分开握手，使用 DTCM 局部字节地址。
+  output cse2dtcm_icb_cmd_valid,
+  input  cse2dtcm_icb_cmd_ready,
+  output [`E203_DTCM_ADDR_WIDTH-1:0] cse2dtcm_icb_cmd_addr,
+  output cse2dtcm_icb_cmd_read,
+  output [31:0] cse2dtcm_icb_cmd_wdata,
+  output [3:0] cse2dtcm_icb_cmd_wmask,
+  input  cse2dtcm_icb_rsp_valid,
+  output cse2dtcm_icb_rsp_ready,
+  input  cse2dtcm_icb_rsp_err,
+  input  [31:0] cse2dtcm_icb_rsp_rdata,
+  // VCS MODIFICATION END
+  // VCS MODIFICATION BEGIN
+  input  [31:0] ivt_rsp_mask, // 当前向量的保护集合
+  output [31:0] cse_ifu_wait, // 返回期间阻止 IFU 使用未恢复的跳转基址
+  // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input  [15:0] fic_irq_r,       // 已在 CPU 内独立同步的快速中断源
   output        fiq,             // FIC 发往 IVT_CTRL 的查表请求
@@ -218,7 +237,25 @@ module e203_exu(
   wire [`E203_RFIDX_WIDTH-1:0] rf_wbck_rdidx;
 
 
+  // VCS MODIFICATION BEGIN
+  wire cse_busy, cse_saving, cse_restoring, cse_fault, eia_enable;
+  wire cse_can_enter, cse_nested, cse_return_ready, cse_save_done, cse_pop_done;
+  wire [31:0] cse_ready_mask, csr_insp, cse_insp_wdata, cse_restore_data;
+  wire [31:0] cse_rf_rdata, cse_csr_rdata;
+  wire [4:0] cse_rf_ridx, cse_rf_widx;
+  wire [1:0] cse_csr_idx;
+  wire cse_rf_we, cse_csr_we, cse_insp_we;
+  // 预测在 DISP 之前，单靠发射阻塞不能纠正使用旧 x1 或 rs1 算出的目标。
+  assign cse_ifu_wait = {32{cse_restoring}} & ~cse_ready_mask;
+  // VCS MODIFICATION END
   e203_exu_regfile u_e203_exu_regfile(
+  // VCS MODIFICATION BEGIN
+    .cse_rf_ridx             (cse_rf_ridx),
+    .cse_rf_rdata            (cse_rf_rdata),
+    .cse_rf_widx             (cse_rf_widx),
+    .cse_rf_we               (cse_rf_we),
+    .cse_restore_data        (cse_restore_data),
+  // VCS MODIFICATION END
     .read_src1_idx (i_rs1idx ),
     .read_src2_idx (i_rs2idx ),
     .read_src1_dat (rf_rs1),
@@ -359,6 +396,14 @@ module e203_exu(
   // FIQ MODIFICATION END
 
   e203_exu_disp u_e203_exu_disp(
+  // VCS MODIFICATION BEGIN
+    .cse_busy                (cse_busy),
+    .cse_saving              (cse_saving),
+    .cse_restoring           (cse_restoring),
+    .cse_fault               (cse_fault),
+    .cse_ready_mask          (cse_ready_mask),
+    .eia_enable              (eia_enable),
+  // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fiq_active            (fiq_active),
   // FIQ MODIFICATION END
@@ -785,12 +830,69 @@ module e203_exu(
   wire [15:0] csr_ier_wdata, fic_ier, fic_int_req, fic_vec_fault;
   wire core_fiq_allow, core_fiq_nest_en, core_fiq_block, core_fiq_kill;
   wire fiq_pending, fiq_wakeup, fiq_entry_valid, fic_busy;
-  // 预留给后续现场切换控制。请求与实际返回分开，普通重定向不产生这些事件。
+  // VCS MODIFICATION BEGIN
+  // 只有提交端正式认可的 FIQ 才触发分配，取消查表不会触及 RegFile 和 INSP。
   wire fiq_enter, fiq_return_req, fiq_return;
+  e203_cse u_e203_cse (
+  // CSE 专用 ICB，命令与响应分开握手，使用 DTCM 局部字节地址。
+    .cse2dtcm_icb_cmd_valid  (cse2dtcm_icb_cmd_valid),
+    .cse2dtcm_icb_cmd_ready  (cse2dtcm_icb_cmd_ready),
+    .cse2dtcm_icb_cmd_addr   (cse2dtcm_icb_cmd_addr),
+    .cse2dtcm_icb_cmd_read   (cse2dtcm_icb_cmd_read),
+    .cse2dtcm_icb_cmd_wdata  (cse2dtcm_icb_cmd_wdata),
+    .cse2dtcm_icb_cmd_wmask  (cse2dtcm_icb_cmd_wmask),
+    .cse2dtcm_icb_rsp_valid  (cse2dtcm_icb_rsp_valid),
+    .cse2dtcm_icb_rsp_ready  (cse2dtcm_icb_rsp_ready),
+    .cse2dtcm_icb_rsp_err    (cse2dtcm_icb_rsp_err),
+    .cse2dtcm_icb_rsp_rdata  (cse2dtcm_icb_rsp_rdata),
+    .fiq_enter               (fiq_enter),
+    .ivt_rsp_mask            (ivt_rsp_mask),
+    .fiq_return_req          (fiq_return_req),
+    .fiq_return              (fiq_return),
+    .cse_can_enter           (cse_can_enter),
+    .cse_nested              (cse_nested),
+    .cse_return_ready        (cse_return_ready),
+    .cse_busy                (cse_busy),
+    .cse_saving              (cse_saving),
+    .cse_restoring           (cse_restoring),
+    .cse_save_done           (cse_save_done),
+    .cse_pop_done            (cse_pop_done),
+    .cse_fault               (cse_fault),
+    .cse_ready_mask          (cse_ready_mask),
+    .csr_insp                (csr_insp),
+    .cse_insp_we             (cse_insp_we),
+    .cse_insp_wdata          (cse_insp_wdata),
+    .cse_rf_ridx             (cse_rf_ridx),
+    .cse_rf_rdata            (cse_rf_rdata),
+    .cse_rf_we               (cse_rf_we),
+    .cse_rf_widx             (cse_rf_widx),
+    .cse_csr_idx             (cse_csr_idx),
+    .cse_csr_rdata           (cse_csr_rdata),
+    .cse_csr_we              (cse_csr_we),
+    .cse_restore_data        (cse_restore_data),
+    .clk                     (clk),
+    .rst_n                   (rst_n)
+  );
+
+  // 路由复位为 PLIC，独立引脚在原有同步器之后选入 FIC。
+  // 脉冲式 PWM 在常开域保持到接纳或软件关闭使能，避免查表时丢失。
+  wire [3:0] pwm_pending_r;
+  wire [15:0] fiq_take_mask = fiq_enter ? (16'h1 << fiq_id) : 16'b0;
+  wire [3:0] pwm_ier = csr_ier_we ? csr_ier_wdata[11:8] : fic_ier[11:8];
+  wire [3:0] pwm_pending_nxt = (pwm_pending_r | periph_irq[11:8])
+                            & fiq_sel[11:8] & pwm_ier & ~fiq_take_mask[11:8];
+  sirv_gnrl_dffr #(4) pwm_pending_dffr (pwm_pending_nxt, pwm_pending_r, clk_aon, rst_n);
+  wire [15:0] fic_irq_mux = (fic_irq_r & ~fiq_sel) | (periph_irq & fiq_sel)
+                          | {4'b0, pwm_pending_r, 8'b0};
+  wire [15:0] fiq_sel_lock = periph_irq | fic_irq_r | fic_int_req | fic_irq_mux
+                           | {16{fic_busy | fiq_active | cse_busy}};
+  // VCS MODIFICATION END
   e203_fic u_e203_fic (
     .clk                   (clk_aon),
     .rst_n                 (rst_n),
-    .fic_irq_r             (fic_irq_r),
+  // VCS MODIFICATION BEGIN
+    .fic_irq_r             (fic_irq_mux),
+  // VCS MODIFICATION END
     .csr_ier_we            (csr_ier_we),
     .csr_ier_wdata         (csr_ier_wdata),
     .fic_ier               (fic_ier),
@@ -820,6 +922,12 @@ module e203_exu(
 
 
   e203_exu_commit u_e203_exu_commit(
+  // VCS MODIFICATION BEGIN
+    .cse_can_enter           (cse_can_enter),
+    .cse_return_ready        (cse_return_ready),
+    .cse_busy                (cse_busy),
+    .cse_fault               (cse_fault),
+  // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fiq_entry_valid       (fiq_entry_valid),
     .fiq_wakeup            (fiq_wakeup),
@@ -955,6 +1063,20 @@ module e203_exu(
 
 
   e203_exu_csr u_e203_exu_csr(
+  // VCS MODIFICATION BEGIN
+    .fiq_sel                 (fiq_sel),
+    .fiq_sel_lock            (fiq_sel_lock),
+    .eia_enable              (eia_enable),
+    .csr_insp                (csr_insp),
+    .cse_insp_we             (cse_insp_we),
+    .cse_insp_wdata          (cse_insp_wdata),
+    .cse_csr_idx             (cse_csr_idx),
+    .cse_csr_we              (cse_csr_we),
+    .cse_csr_rdata           (cse_csr_rdata),
+    .cse_restore_data        (cse_restore_data),
+    .cse_csr_save            (fiq_enter & fiq_active),
+    .cse_csr_restore         (fiq_return & cse_nested),
+  // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .csr_ier_we            (csr_ier_we),
     .csr_ier_wdata         (csr_ier_wdata),
@@ -1032,7 +1154,9 @@ module e203_exu(
 
   // FIQ MODIFICATION BEGIN
   // 查表期间保持提交时钟。WFI 首次唤醒仍由 excp_active 负责。
-  assign exu_active = (~oitf_empty) | i_valid | excp_active | fic_busy;
+  // VCS MODIFICATION BEGIN
+  assign exu_active = (~oitf_empty) | i_valid | excp_active | fic_busy | cse_busy;
+  // VCS MODIFICATION END
   // FIQ MODIFICATION END
 
 

@@ -27,6 +27,20 @@
 `include "e203_defines.v"
 
 module e203_exu_csr(
+  // VCS MODIFICATION BEGIN
+  output [15:0] fiq_sel,       // 片上外设路由，复位全部进入 PLIC
+  input  [15:0] fiq_sel_lock,  // 拒绝切换仍有请求的通路
+  output        eia_enable,    // 复位开启，软件可在空闲时切换基础模式
+  output [31:0] csr_insp,      // 中断栈指针，与 x2 无关
+  input         cse_insp_we,   // 进入分配、完成恢复后释放
+  input  [31:0] cse_insp_wdata,// CSE 计算的新栈顶
+  input         cse_csr_save,  // 嵌套进入，在陷入更新之前采样
+  input         cse_csr_restore,// 子级 mret 提交时原子恢复父级
+  input  [1:0]  cse_csr_idx,   // 四个快照槽编号
+  input         cse_csr_we,    // DTCM 成功读回一个控制字
+  input  [31:0] cse_restore_data, // 读响应数据
+  output [31:0] cse_csr_rdata, // 保存父级状态的读数据
+  // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
   output        csr_ier_we,     // 已提交的 IER 写脉冲
   output [15:0] csr_ier_wdata,  // IER 的新值
@@ -119,6 +133,28 @@ assign csr_ier_we = wbck_csr_wen & (csr_idx == `E203_FIQ_CSR_IER);
 assign csr_ier_wdata = wbck_csr_dat[15:0];
   // FIQ MODIFICATION END
 wire read_csr_ena = csr_rd_en & csr_ena & (~csr_access_ilgl);
+  // VCS MODIFICATION BEGIN
+
+// 路由只在空闲时逐位更新。EIA 控制位反相存储，复位默认开启。
+wire sel_we = wbck_csr_wen & (csr_idx == `E203_FIQ_CSR_SEL);
+wire [15:0] sel_nxt = (fiq_sel & fiq_sel_lock) | (wbck_csr_dat[15:0] & ~fiq_sel_lock);
+sirv_gnrl_dfflr #(16) sel_dfflr (sel_we, sel_nxt, fiq_sel, clk, rst_n);
+wire eia_off_r;
+wire eia_we = wbck_csr_wen & (csr_idx == `E203_CSE_CSR_EIA) & ~fiq_active;
+sirv_gnrl_dfflr #(1) eia_off_dfflr (eia_we, ~wbck_csr_dat[0], eia_off_r, clk, rst_n);
+assign eia_enable = ~eia_off_r;
+
+// 保留四层全选所需的最坏容量，软件越界或非对齐写入保持原值。
+// 寄存器保存与默认栈顶异或的值，可复用低有效复位为零的 DFF。
+wire insp_legal = (~|wbck_csr_dat[1:0]) & (wbck_csr_dat <= `E203_CSE_TOP)
+                & (wbck_csr_dat >= `E203_CSE_LIMIT + `E203_CSE_MAX_BYTES);
+wire insp_sw_we = wbck_csr_wen & (csr_idx == `E203_CSE_CSR_INSP) & ~fiq_active & insp_legal;
+wire [31:0] insp_nxt = (cse_insp_we ? cse_insp_wdata : wbck_csr_dat) ^ `E203_CSE_TOP;
+wire [31:0] insp_r;
+sirv_gnrl_dfflr #(32) insp_dfflr (cse_insp_we | insp_sw_we, insp_nxt, insp_r, clk, rst_n);
+assign csr_insp = insp_r ^ `E203_CSE_TOP;
+wire [31:0] saved_epc, saved_status, saved_cause, saved_tval;
+  // VCS MODIFICATION END
 
 wire [1:0] priv_mode = u_mode ? 2'b00 : 
                        s_mode ? 2'b01 :
@@ -148,6 +184,9 @@ wire wr_mstatus = sel_mstatus & csr_wr_en;
 wire status_mpie_r;
     // The MPIE Feilds will be updates when: 
 wire status_mpie_ena  = 
+  // VCS MODIFICATION BEGIN
+        cse_csr_restore |
+  // VCS MODIFICATION END
         // The CSR is written by CSR instructions
         (wr_mstatus & wbck_csr_wen) |
         // The MRET instruction commited
@@ -156,6 +195,9 @@ wire status_mpie_ena  =
         cmt_status_ena;
 
 wire status_mpie_nxt    = 
+  // VCS MODIFICATION BEGIN
+    cse_csr_restore ? saved_status[7] :
+  // VCS MODIFICATION END
     //   See Priv SPEC:
     //       When a trap is taken from privilege mode y into privilege
     //       mode x, xPIE is set to the value of xIE;
@@ -179,6 +221,9 @@ sirv_gnrl_dfflr #(1) status_mpie_dfflr (status_mpie_ena, status_mpie_nxt, status
     // The MIE Feilds will be updates same as MPIE
 wire status_mie_ena  = status_mpie_ena; 
 wire status_mie_nxt    = 
+  // VCS MODIFICATION BEGIN
+    cse_csr_restore ? saved_status[3] :
+  // VCS MODIFICATION END
     //   See Priv SPEC:
     //       When a trap is taken from privilege mode y into privilege
     //       mode x, xPIE is set to the value of xIE,
@@ -504,10 +549,14 @@ assign tcm_cgstop = mcgstop_r[1];// Stop TCM  clock gating
 wire sel_mepc = (csr_idx == 12'h341);
 wire rd_mepc = sel_mepc & csr_rd_en;
 wire wr_mepc = sel_mepc & csr_wr_en;
-wire epc_ena = (wr_mepc & wbck_csr_wen) | cmt_epc_ena;
+  // VCS MODIFICATION BEGIN
+wire epc_ena = cse_csr_restore | (wr_mepc & wbck_csr_wen) | cmt_epc_ena;
+  // VCS MODIFICATION END
 wire [`E203_PC_SIZE-1:0] epc_r;
 wire [`E203_PC_SIZE-1:0] epc_nxt;
-assign epc_nxt[`E203_PC_SIZE-1:1] = cmt_epc_ena ? cmt_epc[`E203_PC_SIZE-1:1] : wbck_csr_dat[`E203_PC_SIZE-1:1];
+  // VCS MODIFICATION BEGIN
+assign epc_nxt[`E203_PC_SIZE-1:1] = cse_csr_restore ? saved_epc[`E203_PC_SIZE-1:1] : cmt_epc_ena ? cmt_epc[`E203_PC_SIZE-1:1] : wbck_csr_dat[`E203_PC_SIZE-1:1];
+  // VCS MODIFICATION END
 assign epc_nxt[0] = 1'b0;// Must not hold PC which will generate the misalign exception according to ISA
 sirv_gnrl_dfflr #(`E203_PC_SIZE) epc_dfflr (epc_ena, epc_nxt, epc_r, clk, rst_n);
 wire [`E203_XLEN-1:0] csr_mepc;
@@ -521,14 +570,20 @@ assign csr_epc_r = csr_mepc;
 wire sel_mcause = (csr_idx == 12'h342);
 wire rd_mcause = sel_mcause & csr_rd_en;
 wire wr_mcause = sel_mcause & csr_wr_en;
-wire cause_ena = (wr_mcause & wbck_csr_wen) | cmt_cause_ena;
+  // VCS MODIFICATION BEGIN
+wire cause_ena = cse_csr_restore | (wr_mcause & wbck_csr_wen) | cmt_cause_ena;
+  // VCS MODIFICATION END
 wire [`E203_XLEN-1:0] cause_r;
 wire [`E203_XLEN-1:0] cause_nxt;
-assign cause_nxt[31]  = cmt_cause_ena ? cmt_cause[31] : wbck_csr_dat[31];
+  // VCS MODIFICATION BEGIN
+assign cause_nxt[31]  = cse_csr_restore ? saved_cause[31] : cmt_cause_ena ? cmt_cause[31] : wbck_csr_dat[31];
+  // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
 // FIQ 的机器中断原因编号为 16..31，需保留第 4 位。
 assign cause_nxt[30:5] = 26'b0;
-assign cause_nxt[4:0] = cmt_cause_ena ? cmt_cause[4:0] : wbck_csr_dat[4:0];
+  // VCS MODIFICATION BEGIN
+assign cause_nxt[4:0] = cse_csr_restore ? saved_cause[4:0] : cmt_cause_ena ? cmt_cause[4:0] : wbck_csr_dat[4:0];
+  // VCS MODIFICATION END
   // FIQ MODIFICATION END
 sirv_gnrl_dfflr #(`E203_XLEN) cause_dfflr (cause_ena, cause_nxt, cause_r, clk, rst_n);
 wire [`E203_XLEN-1:0] csr_mcause = cause_r;
@@ -541,14 +596,38 @@ wire sel_mbadaddr = (csr_idx == 12'h343);
 wire rd_mbadaddr = sel_mbadaddr & csr_rd_en;
 wire wr_mbadaddr = sel_mbadaddr & csr_wr_en;
 wire cmt_trap_badaddr_ena = cmt_badaddr_ena;
-wire badaddr_ena = (wr_mbadaddr & wbck_csr_wen) | cmt_trap_badaddr_ena;
+  // VCS MODIFICATION BEGIN
+wire badaddr_ena = cse_csr_restore | (wr_mbadaddr & wbck_csr_wen) | cmt_trap_badaddr_ena;
+  // VCS MODIFICATION END
 wire [`E203_ADDR_SIZE-1:0] badaddr_r;
 wire [`E203_ADDR_SIZE-1:0] badaddr_nxt;
-assign badaddr_nxt = cmt_trap_badaddr_ena ? cmt_badaddr : wbck_csr_dat[`E203_ADDR_SIZE-1:0];
+  // VCS MODIFICATION BEGIN
+assign badaddr_nxt = cse_csr_restore ? saved_tval : cmt_trap_badaddr_ena ? cmt_badaddr : wbck_csr_dat[`E203_ADDR_SIZE-1:0];
+  // VCS MODIFICATION END
 sirv_gnrl_dfflr #(`E203_ADDR_SIZE) badaddr_dfflr (badaddr_ena, badaddr_nxt, badaddr_r, clk, rst_n);
 wire [`E203_XLEN-1:0] csr_mbadaddr;
 wire dummy_1;
 assign {dummy_1,csr_mbadaddr} = {{`E203_XLEN+1-`E203_ADDR_SIZE{1'b0}},badaddr_r};
+  // VCS MODIFICATION BEGIN
+
+// 抢占上升沿同时捕获父级四个旧值。CSE 把它们紧随通用寄存器写入 DTCM。
+// 返回预读只写暂存，mret 仍用当前子级 mepc 作为返回目标，随后恢复父级。
+wire save_epc    = cse_csr_save | (cse_csr_we & (cse_csr_idx == 2'd0));
+wire save_status = cse_csr_save | (cse_csr_we & (cse_csr_idx == 2'd1));
+wire save_cause  = cse_csr_save | (cse_csr_we & (cse_csr_idx == 2'd2));
+wire save_tval   = cse_csr_save | (cse_csr_we & (cse_csr_idx == 2'd3));
+sirv_gnrl_dfflr #(32) saved_epc_dfflr
+    (save_epc, cse_csr_save ? csr_mepc : cse_restore_data, saved_epc, clk, rst_n);
+sirv_gnrl_dfflr #(32) saved_status_dfflr
+    (save_status, cse_csr_save ? csr_mstatus : cse_restore_data, saved_status, clk, rst_n);
+sirv_gnrl_dfflr #(32) saved_cause_dfflr
+    (save_cause, cse_csr_save ? csr_mcause : cse_restore_data, saved_cause, clk, rst_n);
+sirv_gnrl_dfflr #(32) saved_tval_dfflr
+    (save_tval, cse_csr_save ? csr_mbadaddr : cse_restore_data, saved_tval, clk, rst_n);
+assign cse_csr_rdata = (cse_csr_idx == 2'd0) ? saved_epc :
+                       (cse_csr_idx == 2'd1) ? saved_status :
+                       (cse_csr_idx == 2'd2) ? saved_cause : saved_tval;
+  // VCS MODIFICATION END
 
 // We dont support the delegation scheme, so no need to implement
 //   delegete registers
@@ -664,6 +743,11 @@ assign s_mode = 1'b0;
 assign h_mode = 1'b0;
 assign m_mode = 1'b1;
 assign read_csr_dat = `E203_XLEN'b0 
+  // VCS MODIFICATION BEGIN
+               | ({32{csr_rd_en & (csr_idx == `E203_CSE_CSR_INSP)}} & csr_insp)
+               | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_SEL)}} & {16'b0, fiq_sel})
+               | ({32{csr_rd_en & (csr_idx == `E203_CSE_CSR_EIA)}} & {31'b0, eia_enable})
+  // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
                | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_IER)}} & {16'b0, fic_ier})
                | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_REQ)}} & {16'b0, fic_int_req})

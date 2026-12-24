@@ -30,6 +30,10 @@
 
 
 module e203_subsys_plic(
+  // VCS MODIFICATION BEGIN
+  input  [15:0] fiq_sel,    // 复位全零保留普通 PLIC 通路
+  output [15:0] periph_irq, // 原外设第 i 项对应 PLIC ID i+1
+  // VCS MODIFICATION END
   input                          plic_icb_cmd_valid,
   output                         plic_icb_cmd_ready,
   input  [`E203_ADDR_SIZE-1:0]   plic_icb_cmd_addr, 
@@ -95,23 +99,14 @@ module e203_subsys_plic(
       .rst_n    (rst_n) 
   );
 
-  wire plic_irq_i_0  = wdg_irq_r;
-  wire plic_irq_i_1  = rtc_irq_r;
-  wire plic_irq_i_2  = uart0_irq;
-  wire plic_irq_i_3  = uart1_irq;
-  wire plic_irq_i_4  = uart2_irq;
-  wire plic_irq_i_5  = qspi0_irq;
-  wire plic_irq_i_6  = qspi1_irq;   
-  wire plic_irq_i_7  = qspi2_irq;
-  wire plic_irq_i_8  = pwm_irq_0;
-  wire plic_irq_i_9  = pwm_irq_1;
-  wire plic_irq_i_10 = pwm_irq_2;
-  wire plic_irq_i_11 = pwm_irq_3;
-  wire plic_irq_i_12 = i2c0_mst_irq;
-  wire plic_irq_i_13 = i2c1_mst_irq;
-  wire plic_irq_i_14 = gpioA_irq;
-  wire plic_irq_i_15 = gpioB_irq; 
-
+  // VCS MODIFICATION BEGIN
+  // 低频 WDG/RTC 沿用上面的同步器，其余外设来自同一高频时钟域。
+  assign periph_irq = {gpioB_irq, gpioA_irq, i2c1_mst_irq, i2c0_mst_irq,
+                       pwm_irq_3, pwm_irq_2, pwm_irq_1, pwm_irq_0,
+                       qspi2_irq, qspi1_irq, qspi0_irq, uart2_irq,
+                       uart1_irq, uart0_irq, rtc_irq_r, wdg_irq_r};
+  wire [15:0] plic_irq = periph_irq & ~fiq_sel;
+  // VCS MODIFICATION END
   sirv_plic_top u_sirv_plic_top(
     .clk             (clk   ),
     .rst_n           (rst_n ),
@@ -126,23 +121,24 @@ module e203_subsys_plic(
     .i_icb_rsp_ready (plic_icb_rsp_ready),
     .i_icb_rsp_rdata (plic_icb_rsp_rdata),
   
-    .io_devices_0_0  (plic_irq_i_0 ),
-    .io_devices_0_1  (plic_irq_i_1 ),
-    .io_devices_0_2  (plic_irq_i_2 ),
-    .io_devices_0_3  (plic_irq_i_3 ),
-    .io_devices_0_4  (plic_irq_i_4 ),
-    .io_devices_0_5  (plic_irq_i_5 ),
-    .io_devices_0_6  (plic_irq_i_6 ),
-    .io_devices_0_7  (plic_irq_i_7 ),
-    .io_devices_0_8  (plic_irq_i_8 ),
-    .io_devices_0_9  (plic_irq_i_9 ),
-    .io_devices_0_10 (plic_irq_i_10),
-    .io_devices_0_11 (plic_irq_i_11),
-    .io_devices_0_12 (plic_irq_i_12),
-    .io_devices_0_13 (plic_irq_i_13),
-    .io_devices_0_14 (plic_irq_i_14),
-    .io_devices_0_15 (plic_irq_i_15),
-
+  // VCS MODIFICATION BEGIN
+    .io_devices_0_0  (plic_irq[0]),
+    .io_devices_0_1  (plic_irq[1]),
+    .io_devices_0_2  (plic_irq[2]),
+    .io_devices_0_3  (plic_irq[3]),
+    .io_devices_0_4  (plic_irq[4]),
+    .io_devices_0_5  (plic_irq[5]),
+    .io_devices_0_6  (plic_irq[6]),
+    .io_devices_0_7  (plic_irq[7]),
+    .io_devices_0_8  (plic_irq[8]),
+    .io_devices_0_9  (plic_irq[9]),
+    .io_devices_0_10 (plic_irq[10]),
+    .io_devices_0_11 (plic_irq[11]),
+    .io_devices_0_12 (plic_irq[12]),
+    .io_devices_0_13 (plic_irq[13]),
+    .io_devices_0_14 (plic_irq[14]),
+    .io_devices_0_15 (plic_irq[15]),
+  // VCS MODIFICATION END
     .io_harts_0_0    (plic_ext_irq ) 
   );
 

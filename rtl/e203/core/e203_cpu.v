@@ -30,6 +30,10 @@
 module e203_cpu #(
     parameter MASTER = 1
 )(
+  // VCS MODIFICATION BEGIN
+  input  [15:0] periph_irq, // 同域外设，WDG/RTC 已在子系统同步
+  output [15:0] fiq_sel,    // 选择外设进 FIC，同时屏蔽同源 PLIC 输入
+  // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input  [15:0] fic_irq_a, // 16 路高电平有效的异步快速中断输入
   // FIQ MODIFICATION END
@@ -529,7 +533,35 @@ module e203_cpu #(
 
 
 
+  // VCS MODIFICATION BEGIN
+  // CSE 专用 ICB，命令与响应分开握手，使用 DTCM 局部字节地址。
+  wire   cse2dtcm_icb_cmd_valid;
+  wire   cse2dtcm_icb_cmd_ready;
+  wire   [`E203_DTCM_ADDR_WIDTH-1:0] cse2dtcm_icb_cmd_addr;
+  wire   cse2dtcm_icb_cmd_read;
+  wire   [31:0] cse2dtcm_icb_cmd_wdata;
+  wire   [3:0] cse2dtcm_icb_cmd_wmask;
+  wire   cse2dtcm_icb_rsp_valid;
+  wire   cse2dtcm_icb_rsp_ready;
+  wire   cse2dtcm_icb_rsp_err;
+  wire   [31:0] cse2dtcm_icb_rsp_rdata;
+  // VCS MODIFICATION END
   e203_core u_e203_core(
+  // VCS MODIFICATION BEGIN
+    .periph_irq              (periph_irq),
+    .fiq_sel                 (fiq_sel),
+  // CSE 专用 ICB，命令与响应分开握手，使用 DTCM 局部字节地址。
+    .cse2dtcm_icb_cmd_valid  (cse2dtcm_icb_cmd_valid),
+    .cse2dtcm_icb_cmd_ready  (cse2dtcm_icb_cmd_ready),
+    .cse2dtcm_icb_cmd_addr   (cse2dtcm_icb_cmd_addr),
+    .cse2dtcm_icb_cmd_read   (cse2dtcm_icb_cmd_read),
+    .cse2dtcm_icb_cmd_wdata  (cse2dtcm_icb_cmd_wdata),
+    .cse2dtcm_icb_cmd_wmask  (cse2dtcm_icb_cmd_wmask),
+    .cse2dtcm_icb_rsp_valid  (cse2dtcm_icb_rsp_valid),
+    .cse2dtcm_icb_rsp_ready  (cse2dtcm_icb_rsp_ready),
+    .cse2dtcm_icb_rsp_err    (cse2dtcm_icb_rsp_err),
+    .cse2dtcm_icb_rsp_rdata  (cse2dtcm_icb_rsp_rdata),
+  // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fic_irq_r (fic_irq_r),
   // FIQ MODIFICATION END
@@ -853,6 +885,19 @@ module e203_cpu #(
 
   `ifdef E203_HAS_DTCM //{
   e203_dtcm_ctrl u_e203_dtcm_ctrl(
+  // VCS MODIFICATION BEGIN
+  // CSE 专用 ICB，命令与响应分开握手，使用 DTCM 局部字节地址。
+    .cse2dtcm_icb_cmd_valid  (cse2dtcm_icb_cmd_valid),
+    .cse2dtcm_icb_cmd_ready  (cse2dtcm_icb_cmd_ready),
+    .cse2dtcm_icb_cmd_addr   (cse2dtcm_icb_cmd_addr),
+    .cse2dtcm_icb_cmd_read   (cse2dtcm_icb_cmd_read),
+    .cse2dtcm_icb_cmd_wdata  (cse2dtcm_icb_cmd_wdata),
+    .cse2dtcm_icb_cmd_wmask  (cse2dtcm_icb_cmd_wmask),
+    .cse2dtcm_icb_rsp_valid  (cse2dtcm_icb_rsp_valid),
+    .cse2dtcm_icb_rsp_ready  (cse2dtcm_icb_rsp_ready),
+    .cse2dtcm_icb_rsp_err    (cse2dtcm_icb_rsp_err),
+    .cse2dtcm_icb_rsp_rdata  (cse2dtcm_icb_rsp_rdata),
+  // VCS MODIFICATION END
     .tcm_cgstop   (tcm_cgstop),
 
     .dtcm_active  (dtcm_active),

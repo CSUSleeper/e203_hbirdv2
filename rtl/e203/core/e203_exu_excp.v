@@ -27,6 +27,9 @@
 
 
 module e203_exu_excp(
+  // VCS MODIFICATION BEGIN
+  input cse_lock, // 现场不完整时延迟普通 IRQ 与异步调试入口，WFI 唤醒不受影响
+  // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input         fiq_entry_valid, // 已查表且仍有资格的 FIQ
   input         fiq_wakeup,      // 不依赖全局 MIE 的 WFI 唤醒源
@@ -330,7 +333,9 @@ module e203_exu_excp(
   sirv_gnrl_dfflr #(1) step_req_dfflr (step_req_ena, step_req_nxt, step_req_r, clk, rst_n);
 
       // The debug-mode will mask off the debug-mode-entry
-  wire dbg_entry_mask  = dbg_mode;
+  // VCS MODIFICATION BEGIN
+  wire dbg_entry_mask  = dbg_mode | cse_lock;
+  // VCS MODIFICATION END
   assign dbg_entry_req = (~dbg_entry_mask) & (
                   // Why do we put a AMO_wait here, because the AMO instructions 
                   //   is atomic, we must wait it to complete its all atomic operations
@@ -391,7 +396,9 @@ module e203_exu_excp(
   // FIQ MODIFICATION BEGIN
   // 长指令异常、调试入口的优先级仍由 irq_flush_req 保证。查表时暂缓
   // 普通 IRQ，但只有有效向量才发出真正的异步冲刷，以免阻塞访存和异常。
-  assign irq_req = ~irq_mask & (fiq_entry_valid |
+  // VCS MODIFICATION BEGIN
+  assign irq_req = ~irq_mask & ~cse_lock & (fiq_entry_valid |
+  // VCS MODIFICATION END
                                (irq_req_raw & ~fiq_pending & ~fiq_active));
   // WFI 可由局部使能的请求唤醒；真正进入还必须满足 MIE 等条件。
   assign wfi_irq_req = ~wfi_irq_mask & (irq_req_raw | fiq_wakeup);

@@ -886,10 +886,12 @@ module e203_biu(
 
   wire buf_icb_cmd_ppi = ppi_icb_enable & (buf_icb_cmd_addr[`E203_PPI_BASE_REGION] ==  ppi_region_indic[`E203_PPI_BASE_REGION]);
   // FIQ MODIFICATION BEGIN
-  // 在 PPI 窗口内截取精确的 64 字节。IFU 取指仍走 PPI 原有错误分支。
+  // VCS MODIFICATION BEGIN
+  // EIVT 对数据访问占用精确的 128 字节，IFU 取指仍走原路径。
   localparam [31:0] IVT_BASE = `E203_IVT_BASE;
   wire buf_icb_sel_ivt = buf_icb_cmd_ppi & ~buf_icb_cmd_ifu &
-                         (buf_icb_cmd_addr[31:6] == IVT_BASE[31:6]);
+                         (buf_icb_cmd_addr[31:7] == IVT_BASE[31:7]);
+  // VCS MODIFICATION END
   wire buf_icb_sel_ppi = buf_icb_cmd_ppi & ~buf_icb_cmd_ifu & ~buf_icb_sel_ivt;
   // FIQ MODIFICATION END
 
