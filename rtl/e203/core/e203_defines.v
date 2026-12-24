@@ -289,7 +289,6 @@
 // 默认栈顶下方保留 1 KiB。软件写入需保证即使各层全选也不会溢出。
 `define E203_CSE_CSR_INSP   12'h7C4
 `define E203_FIQ_CSR_SEL    12'h7C5
-`define E203_CSE_CSR_EIA    12'h7C6
 `define E203_CSE_LEVELS     4
 `define E203_CSE_TOP        (`E203_DTCM_ADDR_BASE + (32'd1 << `E203_DTCM_ADDR_WIDTH) - 32'd4096)
 `define E203_CSE_LIMIT      (`E203_CSE_TOP - 32'd1024)

@@ -14,18 +14,17 @@ module e203_cse (
   output        cse_nested,       // 栈顶含父级四个陷入 CSR
   output        cse_return_ready, // 父级控制状态已就绪，可以正式重定向
   output        cse_busy,         // 含 CSR 预读与等待提交，锁住新抢占
-  output        cse_saving,       // 允许 EIA 在保存阶段检查写依赖
-  output        cse_restoring,    // 返回流可在恢复阶段按依赖提前执行
+  output        cse_saving,       // 保存阶段独占第二读口，阻止前台发射
+  output        cse_restoring,    // 恢复阶段独占写口，暂停发射和 JALR 预测
   output        cse_save_done,    // 本层现场已全部保存，单拍
   output        cse_pop_done,     // 最终释放当前紧凑帧，单拍
   output        cse_fault,        // 同一字连续两次失败或返回越界，冻结至复位
-  output [31:0] cse_ready_mask,   // 1 表示此项无待处理的保存或恢复
 
   input  [31:0] csr_insp,         // 独立栈指针，指向已分配的最低字节
   output        cse_insp_we,      // 仅在进入和实际释放时写入指针
   output [31:0] cse_insp_wdata,   // 向低地址分配，最后一笔恢复成功后释放
   output [4:0]  cse_rf_ridx,      // 本拍待发保存命令的通用寄存器号
-  input  [31:0] cse_rf_rdata,     // RegFile 专用保存读数据
+  input  [31:0] cse_rf_rdata,     // 复用 RegFile 第二读口取得保存数据
   output [4:0]  cse_rf_widx,      // 先前已发读命令对应的恢复目标
   output        cse_rf_we,        // 读响应成功才写回
   output [1:0]  cse_csr_idx,      // 0..3 依次为 mepc、mstatus、mcause、mtval
@@ -64,7 +63,7 @@ module e203_cse (
   assign cse_nested = depth_r > 3'd1;
   wire active = cse_saving | pre_csr | cse_restoring;
 
-  // R1 按层留存。x0 恒为零，不占槽。直到最后一个恢复响应才回收该层。
+  // 保护位图按层留存。x0 恒为零，不占槽。直到最后一个恢复响应才回收该层。
   // 重新编程 EIVT 不会改变在途帧的解释。深度 0 时不读取非法数组下标。
   wire [31:0] new_mask = {ivt_rsp_mask[31:1], 1'b0};
   wire [30:0] masks [0:LEVELS-1];
@@ -114,12 +113,10 @@ module e203_cse (
   // 只依赖已寄存的状态。PRE_CSR 的启动不等待 mret 提交，避免循环等待。
   assign cse_return_ready = (idle & ~cse_nested & frame_ok) | wait_ret;
 
-  // R3 只记录经成功响应确认的项，R2 由 R1 和 R3 直接导出。
-  // 进入和真正 mret 各清一次进度。一次只搬运一个方向，两方向共用 R3。
+  // 内部进度只用于选择下一笔传输，不向发射或取指端分发寄存器位图。
+  // 进入和正式返回各清一次，成功响应才标记该项已搬运。
   wire [31:0] progress_r;
   wire [31:0] remaining = frame_mask & ~progress_r;
-  // 子级释放后栈顶回到已保存的父帧，不能把刚结束的子级进度套到父级。
-  assign cse_ready_mask = (save_gpr | cse_restoring) ? ~remaining : 32'hffff_ffff;
   wire [4:0] issued_idx_r;
   wire [31:0] issued_bit = 32'b1 << issued_idx_r;
   wire [31:0] after_rsp = remaining & ~issued_bit;

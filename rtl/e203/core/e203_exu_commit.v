@@ -247,7 +247,7 @@ module e203_exu_commit(
 
   assign core_fiq_allow = status_mie_r & ~dbg_mode & ~dbg_step_r & ~in_normal_trap;
   // VCS MODIFICATION BEGIN
-  // EIA 可以早于整帧完成发射，但此时不能嵌套。保留原 MIE 和优先级规则。
+  // 只有当前帧保存完成才能再次抢占，保留原 MIE 和优先级规则。
   assign core_fiq_nest_en = fiq_active & core_fiq_allow & cse_can_enter;
   assign core_fiq_block = amo_wait | dbg_irq_r | dbg_halt_r | ~cse_can_enter;
   // 有效 mret 先通知 CSE，待父级 CSR 预读完才提交，避免互相等待。

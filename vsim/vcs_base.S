@@ -1,9 +1,6 @@
-/* 同一用例用 -DEIA_ON=0 关闭提前执行。所有比较通过才写 gp=1。
+/* VCS 基础版。保护全部 31 个 GPR，保存和恢复期间整帧等待。
  * 向量的位图在服务中被更新，当前返回仍须使用已锁存的旧位图。
  */
-#ifndef EIA_ON
-#define EIA_ON 1
-#endif
     .option norvc
     .option norelax
     .section .text
@@ -22,10 +19,6 @@ main:
     la t0, fail
     csrw mtvec, t0
     csrw mscratch, zero
-    csrwi 0x7c6, EIA_ON
-    csrr t0, 0x7c6
-    li t1, EIA_ON
-    bne t0, t1, fail
     li t0, 0x10050000
     la t1, isr
     sw t1, 24(t0)
@@ -43,7 +36,7 @@ main:
     csrsi mstatus, 8
     sw t1, 4(t0)
     /* 在这段连续 ALU 指令间被打断。恢复先到 x31，再到 x30。
-       检查恢复早发时写回并行、旧值依赖和断点准确性。 */
+       恢复完成后才继续执行，检查断点准确性及寄存器旧值。 */
     .rept 20
     addi t5, t5, 1
     .endr
@@ -73,7 +66,7 @@ resumed:
     j finish
 
 isr:
-    /* 按顺序覆盖前几个寄存器，随后故意提前写 x31 造成写依赖。 */
+    /* 改写全部 GPR，并让错误使用尚未恢复的 ra 跳到 fail。 */
     la ra, fail
     .irp n,2,3,4,5,6,7,8,9,10,11,12,31,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30
     li x\n, (500 + \n)

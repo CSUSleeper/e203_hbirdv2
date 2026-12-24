@@ -95,7 +95,6 @@ main:
     csrw mtvec, t0
     csrw mscratch, zero
     check_csr 0x7c5, 0
-    check_csr 0x7c6, 1
     check_csr 0x7c4, 0x9000f000
     li t0, 0x9000effc
     csrw 0x7c4, t0

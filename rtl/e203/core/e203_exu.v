@@ -44,7 +44,7 @@ module e203_exu(
   // VCS MODIFICATION END
   // VCS MODIFICATION BEGIN
   input  [31:0] ivt_rsp_mask, // 当前向量的保护集合
-  output [31:0] cse_ifu_wait, // 返回期间阻止 IFU 使用未恢复的跳转基址
+  output cse_ifu_wait, // 整帧恢复期间阻止 IFU 预测 JALR
   // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input  [15:0] fic_irq_r,       // 已在 CPU 内独立同步的快速中断源
@@ -238,34 +238,37 @@ module e203_exu(
 
 
   // VCS MODIFICATION BEGIN
-  wire cse_busy, cse_saving, cse_restoring, cse_fault, eia_enable;
+  wire cse_busy, cse_saving, cse_restoring, cse_fault;
   wire cse_can_enter, cse_nested, cse_return_ready, cse_save_done, cse_pop_done;
-  wire [31:0] cse_ready_mask, csr_insp, cse_insp_wdata, cse_restore_data;
-  wire [31:0] cse_rf_rdata, cse_csr_rdata;
+  wire [31:0] csr_insp, cse_insp_wdata, cse_restore_data;
+  wire [31:0] cse_csr_rdata;
   wire [4:0] cse_rf_ridx, cse_rf_widx;
   wire [1:0] cse_csr_idx;
   wire cse_rf_we, cse_csr_we, cse_insp_we;
   // 预测在 DISP 之前，单靠发射阻塞不能纠正使用旧 x1 或 rs1 算出的目标。
-  assign cse_ifu_wait = {32{cse_restoring}} & ~cse_ready_mask;
+  assign cse_ifu_wait = cse_restoring;
+  // CSE 搬运时 DISP 整帧停顿。保存借用第二读口，保留第一读口供 IFU 使用。
+  // FIQ 进入和返回均要求 OITF 排空。恢复仅在读响应成功时复用单个写口。
+  wire [4:0] rf_read2_idx = cse_saving ? cse_rf_ridx : i_rs2idx;
+  wire       rf_write_en  = cse_rf_we | rf_wbck_ena;
+  wire [4:0] rf_write_idx = cse_rf_we ? cse_rf_widx : rf_wbck_rdidx;
+  wire [31:0] rf_write_data = cse_rf_we ? cse_restore_data : rf_wbck_wdat;
   // VCS MODIFICATION END
   e203_exu_regfile u_e203_exu_regfile(
-  // VCS MODIFICATION BEGIN
-    .cse_rf_ridx             (cse_rf_ridx),
-    .cse_rf_rdata            (cse_rf_rdata),
-    .cse_rf_widx             (cse_rf_widx),
-    .cse_rf_we               (cse_rf_we),
-    .cse_restore_data        (cse_restore_data),
-  // VCS MODIFICATION END
     .read_src1_idx (i_rs1idx ),
-    .read_src2_idx (i_rs2idx ),
+  // VCS MODIFICATION BEGIN
+    .read_src2_idx (rf_read2_idx),
+  // VCS MODIFICATION END
     .read_src1_dat (rf_rs1),
     .read_src2_dat (rf_rs2),
     
     .x1_r          (rf2ifu_x1),
                     
-    .wbck_dest_wen (rf_wbck_ena),
-    .wbck_dest_idx (rf_wbck_rdidx),
-    .wbck_dest_dat (rf_wbck_wdat),
+  // VCS MODIFICATION BEGIN
+    .wbck_dest_wen (rf_write_en),
+    .wbck_dest_idx (rf_write_idx),
+    .wbck_dest_dat (rf_write_data),
+  // VCS MODIFICATION END
                                  
     .test_mode     (test_mode),
     .clk           (clk          ),
@@ -401,8 +404,6 @@ module e203_exu(
     .cse_saving              (cse_saving),
     .cse_restoring           (cse_restoring),
     .cse_fault               (cse_fault),
-    .cse_ready_mask          (cse_ready_mask),
-    .eia_enable              (eia_enable),
   // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
     .fiq_active            (fiq_active),
@@ -858,12 +859,11 @@ module e203_exu(
     .cse_save_done           (cse_save_done),
     .cse_pop_done            (cse_pop_done),
     .cse_fault               (cse_fault),
-    .cse_ready_mask          (cse_ready_mask),
     .csr_insp                (csr_insp),
     .cse_insp_we             (cse_insp_we),
     .cse_insp_wdata          (cse_insp_wdata),
     .cse_rf_ridx             (cse_rf_ridx),
-    .cse_rf_rdata            (cse_rf_rdata),
+    .cse_rf_rdata            (rf_rs2),
     .cse_rf_we               (cse_rf_we),
     .cse_rf_widx             (cse_rf_widx),
     .cse_csr_idx             (cse_csr_idx),
@@ -1066,7 +1066,6 @@ module e203_exu(
   // VCS MODIFICATION BEGIN
     .fiq_sel                 (fiq_sel),
     .fiq_sel_lock            (fiq_sel_lock),
-    .eia_enable              (eia_enable),
     .csr_insp                (csr_insp),
     .cse_insp_we             (cse_insp_we),
     .cse_insp_wdata          (cse_insp_wdata),

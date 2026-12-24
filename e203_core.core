@@ -31,7 +31,6 @@ filesets:
       # FIQ MODIFICATION END
       # VCS MODIFICATION BEGIN
       - rtl/e203/core/e203_cse.v
-      - rtl/e203/core/e203_eia.v
       # VCS MODIFICATION END
       - rtl/e203/core/e203_exu_alu_bjp.v
       - rtl/e203/core/e203_exu_alu_csrctrl.v

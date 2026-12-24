@@ -28,7 +28,7 @@
 
 module e203_ifu(
   // VCS MODIFICATION BEGIN
-  input [31:0] cse_ifu_wait, // 恢复阶段未就绪的间接跳转基址
+  input cse_ifu_wait, // 返回目标可先取指，JALR 等整帧恢复后再预测
   // VCS MODIFICATION END
   output[`E203_PC_SIZE-1:0] inspect_pc,
   output ifu_active,

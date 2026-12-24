@@ -30,7 +30,6 @@ module e203_exu_csr(
   // VCS MODIFICATION BEGIN
   output [15:0] fiq_sel,       // 片上外设路由，复位全部进入 PLIC
   input  [15:0] fiq_sel_lock,  // 拒绝切换仍有请求的通路
-  output        eia_enable,    // 复位开启，软件可在空闲时切换基础模式
   output [31:0] csr_insp,      // 中断栈指针，与 x2 无关
   input         cse_insp_we,   // 进入分配、完成恢复后释放
   input  [31:0] cse_insp_wdata,// CSE 计算的新栈顶
@@ -135,14 +134,10 @@ assign csr_ier_wdata = wbck_csr_dat[15:0];
 wire read_csr_ena = csr_rd_en & csr_ena & (~csr_access_ilgl);
   // VCS MODIFICATION BEGIN
 
-// 路由只在空闲时逐位更新。EIA 控制位反相存储，复位默认开启。
+// 路由只在空闲时逐位更新，已锁住的位保持原值。
 wire sel_we = wbck_csr_wen & (csr_idx == `E203_FIQ_CSR_SEL);
 wire [15:0] sel_nxt = (fiq_sel & fiq_sel_lock) | (wbck_csr_dat[15:0] & ~fiq_sel_lock);
 sirv_gnrl_dfflr #(16) sel_dfflr (sel_we, sel_nxt, fiq_sel, clk, rst_n);
-wire eia_off_r;
-wire eia_we = wbck_csr_wen & (csr_idx == `E203_CSE_CSR_EIA) & ~fiq_active;
-sirv_gnrl_dfflr #(1) eia_off_dfflr (eia_we, ~wbck_csr_dat[0], eia_off_r, clk, rst_n);
-assign eia_enable = ~eia_off_r;
 
 // 保留四层全选所需的最坏容量，软件越界或非对齐写入保持原值。
 // 寄存器保存与默认栈顶异或的值，可复用低有效复位为零的 DFF。
@@ -746,7 +741,6 @@ assign read_csr_dat = `E203_XLEN'b0
   // VCS MODIFICATION BEGIN
                | ({32{csr_rd_en & (csr_idx == `E203_CSE_CSR_INSP)}} & csr_insp)
                | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_SEL)}} & {16'b0, fiq_sel})
-               | ({32{csr_rd_en & (csr_idx == `E203_CSE_CSR_EIA)}} & {31'b0, eia_enable})
   // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
                | ({32{csr_rd_en & (csr_idx == `E203_FIQ_CSR_IER)}} & {16'b0, fic_ier})

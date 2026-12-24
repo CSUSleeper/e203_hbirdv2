@@ -1,6 +1,6 @@
-# 方案四 · EIVT、CSE 与 EIA
+# 方案四 · VCS 基础版（EIVT + CSE）
 
-本版从公共向量快速中断版本独立实现。保留一组 RegFile、原有 PLIC 和 CLINT、独立的快速中断引脚同步器，以及原来的陷入、冲刷和 `mret` 路径。只需要现有 RISC-V 工具链。上手见 [UART1 纯汇编运行步骤](E203_UART1_FIQ.md)。
+本版在上一版基础上移除了 EIA 硬件。保留一组 RegFile、原有 PLIC 和 CLINT、独立的快速中断引脚同步器，以及原来的陷入、冲刷和 `mret` 路径。只需要现有 RISC-V 工具链。上手见 [UART1 纯汇编运行步骤](E203_UART1_FIQ.md)。
 
 本文用 VCS 指代向量引导的上下文切换（Vector-Guided Context Switching）。命令 `SIM=vcs` 中的 vcs 是仿真器名称。
 
@@ -8,7 +8,7 @@
 
 - **EIVT** 在原独立向量 SRAM 中同一行保存 ISR 地址和 GPR 保护位图。16 项各 64 位，硬件查表一次取回两字，软件通过 32 位 ICB 访问。
 - **CSE** 在提交端正式接纳 FIQ、PC 重定向生效的同一时钟沿建立栈帧，IFU 同时开始转向 ISR。查询阶段不预压固定寄存器。`mret` 触发反向恢复。
-- **EIA** 在原顺序发射逻辑内按指令的实际读写依赖决定能否提前执行。同时防止 IFU 提前用尚未恢复的寄存器计算 JALR 目标。
+- **整帧等待** 在 SAVE、SAVE_CSR 和 RESTORE 阶段禁止新指令发射。IFU 仍能提前取到目标指令。恢复期间若遇到 JALR，先保留取指响应，等整帧完成后再使用寄存器基址。
 - 同时最多四层，含最外层和三次抢占。每个子级额外保护父级的陷入状态。本版使用紧凑帧，未实现 SSF、尾链、影子组或自定义返回指令。
 
 ```mermaid
@@ -31,9 +31,9 @@ flowchart TB
     CSE -->|cse_can_enter / cse_return_ready| COM
     CSE <-->|INSP 和父级陷入状态| CSR["CSR"]
     CSR -->|fiq_sel| SEL
-    CSE <-->|读旧值 / 写恢复值| RF["单组 RegFile"]
-    CSE -->|cse_ready_mask 和阶段| EIA["新增 e203_eia"]
-    EIA -->|eia_stall| DISP["DISP"]
+    CSE <-->|保存读 / 恢复写| MUX["EXU 端口选择"]
+    MUX <-->|第二读口 / 唯一写口| RF["原单组 RegFile"]
+    CSE -->|busy / saving / restoring / fault| DISP["DISP 整帧等待"]
     CSE -->|经 EXU 生成 cse_ifu_wait| IFU
     CSE <-->|cse2dtcm_icb| ARB["原 DTCM 仲裁器扩展"]
     LSU <--> ARB
@@ -68,7 +68,8 @@ BIU 只对 PPI 数据访问译码 `0x10050000～0x1005007F`。地址位 6～3 �
 | `0x7C3` | VEC_FAULT | 0 | 低 16 位只读，关闭对应 IER 位清除该源的向量错误 |
 | `0x7C4` | INSP | `0x9000F000` | 32 位独立中断栈指针，受下述边界保护，硬件写优先 |
 | `0x7C5` | FIQ_SEL | 0 | 低 16 位按源选择 PLIC 或 FIC，受活动状态锁定 |
-| `0x7C6` | EIA | 1 | bit 0 写 1 按依赖提前执行，写 0 等整帧完成。FIQ 服务中写无效 |
+
+上一版的 `0x7C6` 控制寄存器、EIA 模块和生成就绪位图的逻辑已经移除。基础版无需软件选择发射策略。请使用本版的 [vcs_base.S](../vsim/vcs_base.S) 与 [vcs_nested.S](../vsim/vcs_nested.S)，旧用例对该 CSR 的使能值检查不再适用。
 
 当前 DTCM 为 `0x90000000～0x9000FFFF`，容量 64 KiB。栈顶选在末端以下 4 KiB，向下保留 1 KiB，即 `[0x9000EC00, 0x9000F000)`。链接布局、普通栈、堆和外部主设备都须避开此区域，RTL 不提供 MPU 隔离。
 
@@ -86,20 +87,19 @@ BIU 只对 PPI 数据访问译码 `0x10050000～0x1005007F`。地址位 6～3 �
 - WDG、RTC 复用原有同步结果。PWM 的短请求在常开时钟域保持到接纳或关闭对应 IER。电平型中断应在返回前撤销源或关闭使能，否则退出后可能重新进入。
 - 接纳时由硬件清 MIE。ISR 可用 `csrsi mstatus, 8` 明确允许更高优先级抢占。只有父级保存完成、MIE 开启、层数和空间允许时，严格更小的编号才有资格抢占。普通 IRQ 不抢占活动 FIQ。WFI 唤醒不要求全局 MIE，正式接纳仍要求 MIE。
 
-## 3. CSE 与 EIA
+## 3. CSE 与整帧等待
 
 ### 3.1 帧记录和地址顺序
 
-学长说明中的 R1、R2、R3 在 RTL 中有以下对应关系。
+CSE 保留目标位图和内部搬运进度。DISP 只接收阶段及故障信号。
 
 | 含义 | RTL | 更新条件 |
 |---|---|---|
-| R1 目标位图 | `masks[depth]`，当前层为 `frame_mask` | `fiq_enter` 锁存 31 个有效位，拼回固定 0 的 x0 位。四层各自保留 |
-| R3 本次进度 | `progress_r[31:0]` | `fiq_enter` 或 `fiq_return` 清零，成功 GPR 响应置对应位 |
+| 目标位图 | `masks[depth]`，当前层为 `frame_mask` | `fiq_enter` 锁存 31 个有效位，拼回固定 0 的 x0 位。四层各自保留 |
+| 本次进度 | `progress_r[31:0]` | `fiq_enter` 或 `fiq_return` 清零，成功 GPR 响应置对应位 |
 | 未完成项 | `remaining = frame_mask & ~progress_r` | 命令已接收但还未成功返回的项仍未完成 |
-| R2 就绪位图 | `cse_ready_mask[31:0]` | GPR 搬运时为 `~remaining`，其他阶段全 1，由阶段和故障信号单独限制发射 |
 
-保存完成前不能接受下一层，故各层只保留 R1，当前搬运共用 R3，R2 组合导出。FIC 记录服务编号和父级位图，INSP 记录栈底地址。实际释放子帧后，父帧已经完整。
+保存完成前不能接受下一层，故每层只保留进入时锁存的保护位图。各次搬运共用一个进度寄存器。FIC 记录服务编号和父级位图，INSP 记录栈底地址。实际释放子帧后，父帧已经完整。
 
 设进入前 INSP 为 H，选中的 n 个编号为 `i1 < i2 < ... < in`。最外层新 INSP 为 `H - 4n`，嵌套层为 `H - 4n - 16`。保存顺序自上而下，恢复顺序自下而上。
 
@@ -146,23 +146,25 @@ stateDiagram-v2
 状态编号依次为 IDLE=0、SAVE=1、SAVE_CSR=2、PRE_CSR=3、WAIT_RET=4、RESTORE=5、FAULT=6。IDLE 表示当前无搬运，ISR 正常执行时也处于 IDLE。`depth_r` 在进入时加一，在 `cse_pop_done` 时减一。
 
 1. DISP 检测 FIQ 中的 `mret`，等待 OITF 排空。Commit 排除普通陷入层、Debug 及更高优先级冲刷，得到 `fiq_return_req`。普通异常自己的 `mret` 不弹 FIQ 帧。
-2. 嵌套时 Branchslv 暂停此条 `mret` 的冲刷握手，CSE 直接根据请求进入 PRE_CSR，依次读回父级 mtval、mcause、mstatus、mepc 到暂存。EIA 让这条已送达的 `mret` 继续保持有效，避免双方互等。
+2. 嵌套时 Branchslv 暂停此条 `mret` 的冲刷握手，CSE 直接根据请求进入 PRE_CSR，依次读回父级 mtval、mcause、mstatus、mepc 到暂存。DISP 让这条已送达的 `mret` 继续保持有效，避免双方互等。
 3. 最外层无须预读。嵌套时 WAIT_RET 表明父级控制状态已齐。`fiq_return` 在 `mret` 冲刷握手时生效。IFU 使用子级当前 `mepc` 跳回父级，CSR 在同一时钟沿恢复父级快照，FIC 回到父级编号。
 4. 返回目标取指和 GPR 恢复并行。`fiq_return` 改变控制流，`cse_pop_done` 释放物理帧。两者之间不会再次接纳中断。空位图时两者可同拍。
 
-### 3.3 提前执行规则
+### 3.3 发射、寄存器端口与取指
 
-| CSE 阶段 | 指令通过 EIA 的必要条件 |
-|---|---|
-| 保存 GPR | 实际写入的 rd 已经保存或无需保护。只读未保存的源允许使用现有值 |
-| 追加父级 CSR | 所有 GPR 已就绪，仍限制指令种类 |
-| 恢复 GPR | 使用的 rs1、rs2 和写入的 rd 都已恢复或无需恢复 |
-| PRE_CSR、WAIT_RET | 保持对应的 `mret`，由 Branchslv 控制正式提交 |
-| FAULT | 禁止发射，等待复位 |
+| CSE 阶段 | DISP 行为 | 寄存器和取指通路 |
+|---|---|---|
+| IDLE | 沿用原发射条件 | 正常读写 |
+| SAVE、SAVE_CSR | 全部暂停，包含已取到的第一条 ISR 指令 | 第二读口交给 CSE，第一读口和 x1 仍可供预测使用 |
+| PRE_CSR、WAIT_RET | 只维持引发返回的原 `mret` 有效，等 Branchslv 允许提交 | 读回父级 CSR 到暂存，禁止新抢占 |
+| RESTORE | 全部暂停，包含返回目标处的第一条指令 | 成功响应复用正常写口。IFU 暂停 JALR 预测 |
+| FAULT | 停止发射，等待复位 | 不再产生新搬运 |
 
-提前执行仅向无异常的整数 ALU、普通分支和跳转开放。访存、AMO、CSR、乘除法、NICE、屏障、WFI、异常和新的返回指令都等待完整现场。`eia_enable=0` 时按整帧等待。`disp_condition` 仍检查原来的数据依赖、OITF 和 WFI 等条件，同时约束 ready 和 valid。后续指令不会越过受阻的指令。
+[DISP](../rtl/e203/core/e203_exu_disp.v) 在 `disp_condition` 中加入 `~cse_stall`，同步抑制 `disp_i_ready` 和 `disp_o_alu_valid`。原 OITF、WFI 和数据依赖判断仍然生效。最后一个成功响应到来时本拍仍处于搬运状态，下一拍才可发射。最外层显式空位图不经过搬运状态。
 
-RegFile 增加一个保存读选择器和逐字恢复写选择器，保留两路前台读。CSE 和前台同拍可写不同寄存器。成功读回后下一拍才开放同一目的寄存器。IFU 的 JALR 在 DISP 之前取基址，因此还在 `bpu_wait` 加入 `cse_jalr_wait`，覆盖 x1 和其他 rs1。
+[EXU](../rtl/e203/core/e203_exu.v) 使用 `rf_read2_idx` 在正常 rs2 与 `cse_rf_ridx` 之间选择，保存数据由 `rf_rs2` 返回。恢复时 `cse_rf_we` 选中 CSE 的写地址和数据。进入及有效返回时均已排空 OITF，搬运阶段不发射普通指令，前台与硬件恢复互斥。RegFile 与公共版相同，使用原来的两读一写端口。
+
+IFU 的 JALR 在进入 DISP 前就可能读取 x1 或其他 rs1。因此 EXU 输出单比特 `cse_ifu_wait = cse_restoring`，IFetch 将该阶段的 JALR 等待合入 `bpu_wait`。其余指令仍允许取到 IR，原有冲刷优先级保持不变。该策略也会让无需保护的 JALR 基址等到整帧恢复完成。
 
 ### 3.4 总线、时钟与错误
 
@@ -184,14 +186,13 @@ RegFile 增加一个保存读选择器和逐字恢复写选择器，保留两路
 | `ivt_rsp_mask` | 入 | 32 | IVT_CTRL 同次查询的 GPR 位图 |
 | `cse_can_enter`、`cse_return_ready` | 出 | 1 | Commit 检查新层许可和返回控制状态 |
 | `cse_nested` | 出 | 1 | EXU 判断返回时是否复原父级 CSR |
-| `cse_busy`、`cse_saving`、`cse_restoring` | 出 | 1 | EXU、DISP 和 EIA 的阶段控制，busy 同时参与时钟和接纳控制 |
+| `cse_busy`、`cse_saving`、`cse_restoring` | 出 | 1 | EXU 和 DISP 的阶段控制，busy 同时参与时钟和接纳控制 |
 | `cse_save_done`、`cse_pop_done` | 出 | 1 | 保存完成、帧释放脉冲，接到 EXU 供观察 |
 | `cse_fault` | 出 | 1 | Commit、DISP 停止继续执行 |
-| `cse_ready_mask` | 出 | 32 | EIA 查依赖，EXU 派生 IFU 等待位 |
 | `csr_insp` | 入 | 32 | CSR 当前硬件栈顶 |
 | `cse_insp_we`、`cse_insp_wdata` | 出 | 1、32 | CSR 硬件更新栈顶 |
 | `cse_rf_ridx` | 出 | 5 | RegFile 待保存寄存器号 |
-| `cse_rf_rdata` | 入 | 32 | RegFile 旧值 |
+| `cse_rf_rdata` | 入 | 32 | RegFile 第二读口的旧值 |
 | `cse_rf_widx`、`cse_rf_we` | 出 | 5、1 | RegFile 恢复目标和写使能 |
 | `cse_csr_idx`、`cse_csr_we` | 出 | 2、1 | CSR 暂存槽编号和预读写使能 |
 | `cse_csr_rdata` | 入 | 32 | CSR 提供父级旧值 |
@@ -202,32 +203,36 @@ RegFile 增加一个保存读选择器和逐字恢复写选择器，保留两路
 | `cse2dtcm_icb_rsp_valid`、`cse2dtcm_icb_rsp_err`、`cse2dtcm_icb_rsp_rdata` | 入 | 1、1、32 | DTCM 本端响应及其错误和数据 |
 | `cse2dtcm_icb_rsp_ready` | 出 | 1 | CSE 已有待收响应 |
 
-### 4.2 EIA 端口和跨层信号
+### 4.2 发射控制和跨层信号
 
 | 信号 | 位宽 | 来源 → 接收端 | 用途 |
 |---|---|---|---|
-| `eia_enable` | 1 | CSR → DISP → EIA | 软件控制提前执行 |
-| `cse_busy`、`cse_saving`、`cse_restoring`、`cse_fault`、`cse_ready_mask` | 1、1、1、1、32 | CSE → DISP → EIA | 给出当前阶段和逐项可用性 |
-| `info`、`bad_instr` | `E203_DECINFO_WIDTH`、1 | DISP → EIA | 原译码组、指令错误状态 |
-| `rs1en`、`rs2en`、`rdwen` | 1 | DISP → EIA | 只检查实际读写的操作数 |
-| `rs1idx`、`rs2idx`、`rdidx` | 5 | DISP → EIA | 就绪位图下标 |
-| `eia_stall` | 1 | EIA → DISP | 指令暂不可发射 |
+| `cse_busy`、`cse_saving`、`cse_restoring`、`cse_fault` | 各 1 | CSE → DISP | 阶段及故障控制 |
+| `cse_stall` | 1 | DISP 内部 | 对整帧暂停发射和接收 |
+| `rf_read2_idx` | 5 | EXU → RegFile | 第二读口选择前台或 CSE |
+| `rf_write_en`、`rf_write_idx`、`rf_write_data` | 1、5、32 | EXU → RegFile | 前台和恢复共用的写口 |
 | `periph_irq`、`fiq_sel` | 16 | 子系统 → EXU、CSR → 子系统和 EXU | 原外设请求和选路反馈 |
 | `fiq_sel_lock` | 16 | EXU → CSR | 逐位禁止不安全的换路 |
 | `rd_cmd_addr`、`rd_rsp_rdata` | 7、64 | IVT_CTRL ↔ IVT_SRAM | 8 字节行偏移和完整表项 |
-| `cse_ifu_wait` | 32 | EXU → IFU → IFetch | 防止 JALR 使用未恢复基址 |
+| `cse_ifu_wait` | 1 | EXU → IFU → IFetch | 防止 JALR 使用未恢复基址 |
 | `cse_csr_save`、`cse_csr_restore` | 1 | EXU → CSR | 捕获和原子恢复父级控制状态 |
 | `cse_hold_mret` | 1 | Commit → Branchslv | 父级 CSR 预读期间阻止返回握手 |
 | `cse_lock` | 1 | Commit → EXCP | 搬运或故障时阻止异步进入 |
 
-### 4.3 源码清单
+### 4.3 与带 EIA 版本的差异
+
+- 删除 `e203_eia.v` 和 `e203_core.core` 中的相应文件项。在 `e203_defines.v` 与 `e203_exu_csr.v` 中删除控制 CSR 的定义、寄存器和读写逻辑。
+- `e203_cse.v` 取消对外就绪位图。`e203_exu_disp.v` 使用整帧停顿条件。`e203_exu_commit.v` 仅更新嵌套条件注释，原有接纳和返回事件不变。
+- `e203_exu_regfile.v` 恢复公共版的原端口和实现。`e203_exu.v` 加入读写选择器，去除并行写通路。`e203_core.v`、`e203_ifu.v` 和 `e203_ifu_ifetch.v` 将 JALR 等待从逐寄存器改为整帧。
+- `vsim/vcs_eia.S` 由 `vsim/vcs_base.S` 替代。`vcs_nested.S` 去掉原控制 CSR 检查，`uart1_fiq.S` 更新注释。新增 `vcs_jalr.S` 验证返回首条间接跳转。其余两份汇编用例沿用原代码。
+
+### 4.4 相对公共快速中断版的模块清单
 
 原文件中的改动用 `VCS MODIFICATION BEGIN` 和 `VCS MODIFICATION END` 标记，公共版本的 `FIQ MODIFICATION` 标记保留。下表无目录前缀的文件位于 `rtl/e203/core/`。
 
 | 文件 | 变更目的 |
 |---|---|
 | [e203_cse.v](../rtl/e203/core/e203_cse.v) | 新增。按位图分配、保存、反向恢复、重试和释放栈帧 |
-| [e203_eia.v](../rtl/e203/core/e203_eia.v) | 新增。在 DISP 内检查阶段、指令种类和 GPR 依赖 |
 | `config.v` | 更新 EIVT 地址范围说明，沿用原基址 |
 | `e203_defines.v` | 定义 CSR、四层上限、保留区及容量约束 |
 | `e203_biu.v` | 数据访问精确译码 128 字节 |
@@ -237,18 +242,18 @@ RegFile 增加一个保存读选择器和逐字恢复写选择器，保留两路
 | `e203_cpu.v` | 透传选路，连接 Core 和 DTCM 控制器的 CSE 专用 ICB |
 | `e203_core.v` | 连接新向量位宽、EXU、IFU 等待位、选路和 CSE 总线 |
 | `e203_exu.v` | 例化 CSE，连接单组 RF、CSR、Commit、DISP，处理脉冲保持、选路锁和时钟活动 |
-| `e203_exu_csr.v` | 新增三个 CSR 和四个父级控制状态暂存槽，接入嵌套恢复 |
-| `e203_exu_regfile.v` | 提供保存读和逐字恢复写，允许异址并发写回 |
-| `e203_exu_disp.v` | 例化 EIA，将停顿加入统一派遣条件 |
+| `e203_exu_csr.v` | 新增 INSP、FIQ_SEL 和四个父级控制状态暂存槽，接入嵌套恢复 |
+| `e203_exu_regfile.v` | 沿用公共版的两读一写结构，由 EXU 复用端口 |
+| `e203_exu_disp.v` | 将整帧停顿加入统一派遣条件 |
 | `e203_exu_commit.v` | 控制嵌套许可、返回等待和异步入口锁定 |
 | `e203_exu_branchslv.v` | 仅对需要等待的 FIQ 返回抑制冲刷握手 |
 | `e203_exu_excp.v` | 现场搬运期间延迟中断和异步 Debug 请求，保留 WFI 唤醒 |
-| `e203_ifu.v` | 传递未恢复寄存器位图 |
+| `e203_ifu.v` | 传递单比特整帧恢复信号 |
 | `e203_ifu_ifetch.v` | JALR 预测等待与原 BPU 等待合并 |
 | `e203_dtcm_ctrl.v` | 原仲裁器加入 CSE 请求和响应，保留 LSU、外部访问和时钟活动 |
 | `rtl/e203/subsys/e203_subsys_main.v` | 连接 CPU 与子系统的 16 路原外设请求和选路反馈 |
 | `rtl/e203/subsys/e203_subsys_plic.v` | 导出原外设源，向 PLIC 屏蔽改接 FIC 的输入 |
-| `e203_core.core` | 加入两个新 RTL 文件 |
+| `e203_core.core` | 加入 CSE 的 RTL 文件 |
 | `tb/tb_top.v` | 原悬空的独立快速中断输入接可驱动的 16 位测试信号，初值为零。外设测试无需强制内部信号 |
 
 `e203_fic.v` 沿用公共版的仲裁、查询取消和父级管理。`e203_irq_sync.v` 的独立引脚同步器、`e203_clk_ctrl.v` 的门控结构、原始译码器和工具链均沿用现有实现。
@@ -262,7 +267,7 @@ RegFile 增加一个保存读选择器和逐字恢复写选择器，保留两路
 1. `FIQ_SEL=0`，`IER=0x24`。INT5 的 PC 和位图分别写在 `0x10050028`、`0x1005002C`，位图全选。INT2 的地址为 `0x10050010` 和 `0x10050014`，保护位图显式写 0。
 2. `fic_irq_a[5]` 经独立同步器送到 FIC，唤醒 WFI。FIC 确认使能、优先级和 Core 许可，锁定 ID 5。查表期间若请求撤销或更高优先级获胜，消费旧响应并重新仲裁，不建立错误帧。
 3. EIVT 同拍交付入口和位图。OITF 空、有效 PC、冲刷被接受且 FIQ 获胜后，`fiq_enter` 有效。`mepc` 保存被打断的 PC，`mcause=0x80000015`，`CUR=0x15`，MIE 清零。IFU 转向 ISR，CSE 建立第 1 层。
-4. INSP 从 `0x9000F000` 移到 `0x9000EF84`。x1 写 `0x9000EFFC`，x2 写 `0x9000EFF8`，直到 x31 写 `0x9000EF84`。INT5 的首条指令写 x31，EIA 等待最后一字保存完成。此时 INT2 已有请求。
+4. INSP 从 `0x9000F000` 移到 `0x9000EF84`。x1 写 `0x9000EFFC`，x2 写 `0x9000EFF8`，直到 x31 写 `0x9000EF84`。INT5 的首条指令写 x31，DISP 等待整帧保存完成。此时 INT2 已有请求。
 5. INT5 显式重开 MIE，INT2 抢占成立。CSE 捕获父级四个旧 CSR，INSP 移到 `0x9000EF74`。子级不写 GPR，仍须保存父级 mepc、mstatus、mcause、mtval。
 6. INT2 的 `mret` 先预读四个 CSR，使用当前 mepc 转回 INT5 并恢复父级 CSR 和编号。这层没有 GPR，同拍释放。INT5 再执行 `mret`，IFU 返回主程序，CSE 从 x31 恢复到 x1。最后 INSP 回到 `0x9000F000`。两层合计写 35 字、读 35 字。
 
@@ -282,39 +287,39 @@ INT2 在 INT3 运行期间到达。此时能读到请求位，但不允许形成
 
 ## 6. 验证记录与边界
 
-### 6.1 用例结果
+### 6.1 同一镜像的仿真对比
 
-按 [运行说明](E203_UART1_FIQ.md) 编译五份 `.S`，其中全寄存器用例执行两种配置。下表周期为 VCS 的 `tb_top` 整段程序计数。搬运次数和提前提交条数来自额外的 Icarus 逐拍检查，统计条件为对应阶段的 `nonflush_cmt_ena`。这些观测脚本只用于本次验证。
+按 [运行说明](E203_UART1_FIQ.md) 编译六份 `.S`。每个用例只生成一次 `.verilog` 镜像，分别加载到本版与改动前的带 EIA 版本。两个版本均使用各自的复位默认值，测试代码均不访问 `0x7C6`。下表为 VCS 的 `tb_top` 整段程序周期，含启动、等待、ISR、自检和结束开销。两版的六个用例均为 `TEST_PASS`，最后 x3 为 1。
 
-| 用例 | VCS 结果 | 周期 | 栈写 / 读字数 | 保存 / 恢复期间普通提交条数 |
-|---|---|---:|---:|---:|
-| `uart1_fiq` | PASS | 4504 | 6 / 6 | 2 / 2 |
-| `uart1_route` | PASS | 4646 | 4 / 4 | 1 / 1 |
-| `vcs_eia` | PASS | 4675 | 31 / 31 | 13 / 13 |
-| `vcs_base` | PASS | 4700 | 31 / 31 | 0 / 0 |
-| `vcs_nested` | PASS | 5075 | 50 / 50 | 13 / 8 |
-| `vcs_empty` | PASS | 4478 | 0 / 0 | 0 / 0 |
+| 用例 | 本版 EIVT + CSE | 上版 EIVT + CSE + EIA | 本版多用周期 | 本版栈写 / 读字数 |
+|---|---:|---:|---:|---:|
+| `uart1_fiq` | 4508 | 4504 | 4 | 6 / 6 |
+| `uart1_route` | 4648 | 4646 | 2 | 4 / 4 |
+| `vcs_base` | 4695 | 4670 | 25 | 31 / 31 |
+| `vcs_jalr` | 4677 | 4664 | 13 | 62 / 62 |
+| `vcs_nested` | 5092 | 5071 | 21 | 50 / 50 |
+| `vcs_empty` | 4478 | 4478 | 0 | 0 / 0 |
 
-全寄存器用例的 VCS 波形中，时钟周期为 4 ns。以下取两个事件信号开始有效时的时差，普通提交需同时匹配指定 `i_pc`。
+[全寄存器用例](../vsim/vcs_base.S) 的时钟周期为 4 ns。以下从对应信号开始有效量到 `nonflush_cmt_ena` 首次有效且 `i_pc` 等于表中目标的时刻。保存和恢复的最后成功响应分别对应 `cse_save_done` 和 `cse_pop_done`。
 
-| 区间 | EIA 开启 | EIA 关闭 |
+| 区间 | 本版 | 上版开启 EIA |
 |---|---|---|
-| `fiq_enter` 到 ISR 首条普通提交，PC `0x80000340` | 17859 → 17871 ns，3 拍 | 17859 → 17991 ns，33 拍 |
-| `fiq_return` 到返回点首条普通提交，PC `0x800001F4` | 18207 → 18223 ns，4 拍 | 18259 → 18391 ns，33 拍 |
+| `fiq_enter` 到 ISR 第一条普通提交，PC `0x80000330` | 17839 → 17971 ns，33 拍 | 17839 → 17851 ns，3 拍 |
+| `fiq_return` 到返回点第一条普通提交，PC `0x800001E4` | 18239 → 18371 ns，33 拍 | 18187 → 18203 ns，4 拍 |
 
-首条提交提前后，后续写 x31 和依赖 x1 的 JALR 仍有等待。两段首条提交的差值不能直接相加为整段收益。本用例程序总周期减少 25 拍，结果取决于指令序列、位图和存储延迟。该测量不包含从引脚置位到正式接纳的延迟，也不能直接与论文中参数扫描的平均数比较。
+本版 `cse_save_done` 在 17967 ns 有效，`cse_pop_done` 在 18367 ns 有效。两处首条提交都在相应的最后一字成功响应之后一拍发生。带 EIA 版能提前提交部分指令，后面仍可能等待依赖，两个区间的差值不能直接相加为整段程序节省的周期。这里未测量外部引脚置位至接纳的延迟。
 
-### 6.2 其他已做检查
+### 6.2 已完成检查
 
-- Icarus 完成 CPU、SoC、FPGA 配置和 `tb_top` 的编译与例化检查。CPU 也通过 Verilog-2005 模式检查。VCS 从 `vsim` 运行 `make install` 与 `make compile SIM=vcs`，执行上述六种配置。
-- Vivado 对 mcu200t 的 `system` 完成 `synth_design -rtl` 展开。CSE、EIA、RegFile、FIC、独立同步器、向量控制器、向量 SRAM 和 DTCM 仲裁器各一份。118 条一般警告，0 条严重警告、0 个错误。尚未完成布局布线、时序收敛或面积比较。
-- 临时逐拍检查核对了每笔栈地址、写入旧值、恢复写回、父级 CSR、层数、EIA 依赖和异址并行写。全寄存器用例观察到 13 次前台与 CSE 同拍异址写、17 个 JALR 等待周期。
-- CSE 独立测试覆盖 128 个帧及随机命令背压、延迟响应、空位图、仅 x0、全选、随机位图、错误重试、连续错误停机和在途复位。共注入 918 个错误响应。故障状态由 `cse_fault` 阻断发射，不能单独把全 1 的就绪位图解释为可执行。
-- 原有 ISA 用例 `rv32ui-p-addi/lw/sw/jalr`、`rv32mi-p-csr/breakpoint/illegal` 和 `rv32ua-p-amoadd_w` 共 8 项通过。
+- Icarus 检查 CPU、SoC、FPGA 配置和 `tb_top` 的编译与例化，CPU 另通过 Verilog-2005 模式检查。VCS 在隔离的 `vsim` 目录用 `make install`、`make compile SIM=vcs` 和 `make run_test` 运行用例。
+- Vivado 在 mcu200t 的 `system` 顶层执行 `synth_design -rtl`。展开确认 CSE、RegFile、FIC、独立同步器、向量控制器、向量 SRAM 和 DTCM 仲裁器各一个，EIA 实例为零。119 条一般警告，0 条严重警告、0 个错误。
+- 临时逐拍检查覆盖所有六个用例的进入和退出配对、逐字栈地址和数据、父级 CSR、写口选择、栈帧释放。保存和恢复期间未观察到普通派遣、前台写回或 OITF 分配。全寄存器用例中，两段各观察到 31 个已有有效指令被阻塞的周期。
+- [返回跳转用例](../vsim/vcs_jalr.S) 两次触发 UART1。ISR 把 x1、x5 改为失败入口，专门令 `mepc` 指向 `jalr zero, 0(ra)` 和 `c.jr t0`。观察到两种基址各有 32 拍预测等待，并都跳到了恢复后的地址。ISR 的首条 `add` 同时检查第二读口归还。该用例有意修改返回 PC，正常断点由 `vcs_base` 另行验证。
+- 额外使用临时驱动验证 WFI 后独立 INT5 引脚唤醒、保存期间出现 INT2、零位图子级的四个 CSR 保存恢复，以及 ISR 第一条直接为 `mret` 时的整帧等待。
+- 原有 ISA 回归 `rv32ui-p-addi`、`rv32ui-p-lw`、`rv32ui-p-sw`、`rv32ui-p-jalr`、`rv32mi-p-csr`、`rv32mi-p-breakpoint`、`rv32mi-p-illegal` 和 `rv32ua-p-amoadd_w` 全部通过。
 
-### 6.3 还需验证的范围
+### 6.3 限制和待验证范围
 
-- 非 FIQ 的普通异常嵌入 ISR 时由原普通陷入深度逻辑区分返回，软件仍需保护可能被普通陷入覆盖的 CSR。四个 CSR 的自动保护适用于 FIQ 抢占 FIQ。
-- 建议继续覆盖撤销与更高优先级同时到达、临界拍 Debug/AMO/长指令、压缩 JALR、多主设备抢占 DTCM、EIVT 的部分字节更新和同时查表。当前的独立 CSE 故障注入不代表所有 SoC 总线故障均已验证。
-- 重定向与 CSE 在同一时钟沿启动，EIA 依赖寄存后的进度，返回预读无需等待正式提交。已有用例未发现握手死锁。尚未做形式化无死锁证明或全设计组合环路签核。
-- 当前配置为 RV32、32 个 GPR、64 KiB DTCM。还应在统一约束下检查位图编码、RegFile 增加的读选择和 EIA 到 DISP 的时序路径，再做各方案的资源与性能比较。
+- 当前配置为 RV32、32 个 GPR、64 KiB DTCM。保护位图由软件维护。普通异常嵌入 ISR 时沿用原普通陷入深度判断，软件仍须保护可能被普通异常覆盖的 CSR。
+- 尚未完成布局布线、时序收敛或面积比较。后续比较两版面积时，差异同时包含 EIA 控制逻辑、RegFile 读写端口、CSR 和 IFU 等待通路。单独给旧版控制位写 0 无法反映这些硬件差异。
+- 进一步验证可覆盖 Debug、AMO 与长指令边界，多主设备持续争用 DTCM、搬运期间错误重试、复位、EIVT 部分写与并发查表。当前定向测试未覆盖全部组合，也未开展形式化无死锁证明。

@@ -26,13 +26,6 @@
 `include "e203_defines.v"
 
 module e203_exu_regfile(
-  // VCS MODIFICATION BEGIN
-  input  [4:0]  cse_rf_ridx,      // 保存读口独立于前台两路源操作数
-  output [31:0] cse_rf_rdata,     // 读取待保护的旧值
-  input  [4:0]  cse_rf_widx,      // 成功恢复的目标编号
-  input         cse_rf_we,        // 来自 CSE 的读响应确认
-  input  [31:0] cse_restore_data, // 与前台写回可同拍写不同寄存器
-  // VCS MODIFICATION END
   input  [`E203_RFIDX_WIDTH-1:0] read_src1_idx,
   input  [`E203_RFIDX_WIDTH-1:0] read_src2_idx,
   output [`E203_XLEN-1:0] read_src1_dat,
@@ -51,22 +44,12 @@ module e203_exu_regfile(
 
   wire [`E203_XLEN-1:0] rf_r [`E203_RFREG_NUM-1:0];
   wire [`E203_RFREG_NUM-1:0] rf_wen;
-  // VCS MODIFICATION BEGIN
-  // 复用同一组触发器，只增加一个读选择器和逐字写选择，不复制 RegFile。
-  assign cse_rf_rdata = rf_r[cse_rf_ridx];
-  // VCS MODIFICATION END
   
   `ifdef E203_REGFILE_LATCH_BASED //{
   // Use DFF to buffer the write-port
   wire [`E203_XLEN-1:0] wbck_dest_dat_r;
   sirv_gnrl_dffl #(`E203_XLEN) wbck_dat_dffl (wbck_dest_wen, wbck_dest_dat, wbck_dest_dat_r, clk);
   wire [`E203_RFREG_NUM-1:0] clk_rf_ltch;
-  // VCS MODIFICATION BEGIN
-  // 锁存器配置的数据、地址与选择信息同拍缓冲。
-  wire [37:0] cse_latch_r;
-  sirv_gnrl_dffr #(38) cse_latch_dffr
-    ({cse_rf_we,cse_rf_widx,cse_restore_data}, cse_latch_r, clk, rst_n);
-  // VCS MODIFICATION END
   `endif//}
 
   
@@ -84,11 +67,7 @@ module e203_exu_regfile(
           `endif//}
         end
         else begin: rfno0
-  // VCS MODIFICATION BEGIN
-            // EIA 在恢复写回后下一拍才放行同一 rd，避免同时写同一字。
-            wire cse_hit = cse_rf_we & (cse_rf_widx == i[4:0]);
-            assign rf_wen[i] = (wbck_dest_wen & (wbck_dest_idx == i[4:0])) | cse_hit;
-  // VCS MODIFICATION END
+            assign rf_wen[i] = wbck_dest_wen & (wbck_dest_idx == i) ;
           `ifdef E203_REGFILE_LATCH_BASED //{
             e203_clkgate u_e203_clkgate(
               .clk_in  (clk  ),
@@ -97,16 +76,9 @@ module e203_exu_regfile(
               .clk_out (clk_rf_ltch[i])
             );
                 //from write-enable to clk_rf_ltch to rf_ltch
-  // VCS MODIFICATION BEGIN
-            wire latch_hit = cse_latch_r[37] & (cse_latch_r[36:32] == i[4:0]);
-            sirv_gnrl_ltch #(`E203_XLEN) rf_ltch
-              (clk_rf_ltch[i], latch_hit ? cse_latch_r[31:0] : wbck_dest_dat_r, rf_r[i]);
-  // VCS MODIFICATION END
+            sirv_gnrl_ltch #(`E203_XLEN) rf_ltch (clk_rf_ltch[i], wbck_dest_dat_r, rf_r[i]);
           `else//}{
-  // VCS MODIFICATION BEGIN
-            sirv_gnrl_dffl #(`E203_XLEN) rf_dffl
-              (rf_wen[i], cse_hit ? cse_restore_data : wbck_dest_dat, rf_r[i], clk);
-  // VCS MODIFICATION END
+            sirv_gnrl_dffl #(`E203_XLEN) rf_dffl (rf_wen[i], wbck_dest_dat, rf_r[i], clk);
           `endif//}
         end
   

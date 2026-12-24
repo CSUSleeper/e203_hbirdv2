@@ -61,9 +61,9 @@ check:
     j finish
 
 uart1_isr:
-    addi ra, ra, 1             /* x1 已经保存时，后续项仍可在搬运 */
+    addi ra, ra, 1             /* 等整帧保存完成后才能发射第一条指令 */
     addi sp, sp, 1
-    li t6, 77                  /* x31 最后保存，不能提前覆盖 */
+    li t6, 77                  /* x31 最后保存，最先恢复 */
     li s1, 88
     li t0, 0x10023000
     sw zero, 4(t0)

@@ -392,7 +392,7 @@ module e203_core(
   wire itcm_nohold;
 
   // VCS MODIFICATION BEGIN
-  wire [31:0] cse_ifu_wait; // 被恢复程序尚不能用于 JALR 预测的寄存器
+  wire cse_ifu_wait; // 整帧恢复期间暂停 JALR 预测
   // VCS MODIFICATION END
   e203_ifu u_e203_ifu(
   // VCS MODIFICATION BEGIN

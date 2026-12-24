@@ -28,12 +28,10 @@
 
 module e203_exu_disp(
   // VCS MODIFICATION BEGIN
-  input         eia_enable,     // CSR 控制提前执行
   input         cse_busy,       // 保存或恢复控制未结束
-  input         cse_saving,     // 保护旧值
-  input         cse_restoring,  // 加载返回流寄存器
+  input         cse_saving,     // 整帧保存期间暂停发射
+  input         cse_restoring,  // 整帧恢复期间暂停发射
   input         cse_fault,      // 同一传输连续出错
-  input  [31:0] cse_ready_mask, // 对应寄存器已可使用
   // VCS MODIFICATION END
   // FIQ MODIFICATION BEGIN
   input  fiq_active, // FIQ 服务期间，返回前排空现场相关的访存
@@ -218,25 +216,11 @@ module e203_exu_disp(
   assign wfi_halt_exu_ack = oitf_empty & (~amo_wait);
 
   // VCS MODIFICATION BEGIN
-  // 按原译码的实际读写使能做互锁。与原有 OITF、WFI 等条件串联。
-  wire eia_stall;
-  e203_eia u_e203_eia (
-    .eia_enable              (eia_enable),
-    .cse_busy                (cse_busy),
-    .cse_saving              (cse_saving),
-    .cse_restoring           (cse_restoring),
-    .cse_fault               (cse_fault),
-    .cse_ready_mask          (cse_ready_mask),
-    .info                    (disp_i_info),
-    .bad_instr               (disp_i_misalgn | disp_i_buserr | disp_i_ilegl),
-    .rs1en                   (disp_i_rs1en),
-    .rs2en                   (disp_i_rs2en),
-    .rs1idx                  (disp_i_rs1idx),
-    .rs2idx                  (disp_i_rs2idx),
-    .rdwen                   (disp_i_rdwen),
-    .rdidx                   (disp_i_rdidx),
-    .eia_stall               (eia_stall)
-  );
+  // 只看整帧阶段。SAVE、SAVE_CSR、RESTORE 和故障状态禁止全部发射，
+  // 即使第一条就是 mret，也必须等保存结束。PRE_CSR 和 WAIT_RET 时
+  // 仅让已经启动预读的原 mret 保持有效，正式握手仍由 Branchslv 控制。
+  wire cse_stall = cse_fault | cse_saving | cse_restoring
+                 | (cse_busy & ~disp_fiq_mret);
   // VCS MODIFICATION END
   wire disp_condition = 
                  // To be more conservtive, any accessing CSR instruction need to wait the oitf to be empty.
@@ -250,7 +234,7 @@ module e203_exu_disp(
   // FIQ MODIFICATION BEGIN
                & (~disp_fiq_mret | oitf_empty)
   // VCS MODIFICATION BEGIN
-               & ~eia_stall
+               & ~cse_stall
   // VCS MODIFICATION END
   // FIQ MODIFICATION END
                  // If it was a WFI instruction commited halt req, then it will stall the disaptch
